@@ -47,6 +47,8 @@ uv run ruff check .                 # lint
 uv run ruff format --check .        # formato
 ```
 
+Con pip y el entorno activado, las mismas órdenes sin `uv run` (por ejemplo, `python -m pytest -q`).
+
 Los tests usan un fichero de datos temporal: nunca escriben en `app/db/empleados.json`.
 
 ## Endpoints
@@ -99,4 +101,4 @@ humana entre fases. Las decisiones y el registro de ejecución están en `docs/f
 
 ## Repositorio
 
-Enlace: (pendiente)
+Enlace: https://github.com/josemanuelvela/directorio-empleados-fastapi
