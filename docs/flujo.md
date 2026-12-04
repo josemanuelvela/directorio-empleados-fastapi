@@ -208,9 +208,9 @@ la fase roja.
 | 1. Arquitecto v1 | 04/12/2026 | 52 criterios de aceptación, 10 tareas; 29 decisiones previas aplicadas; 7 dudas nuevas (D-01 a D-07) con suposición; pyproject.toml con [tool.mypy] | Arquitecto v1 |
 | 2. Arquitecto v2 | 04/12/2026 | Dudas nuevas confirmadas por el humano y marcadas como resueltas; renumeradas de D-01…D-07 a N-01…N-07 para no confundirlas con las 29 decisiones; sin dudas abiertas. Solo cambia docs/spec.md | Arquitecto v2 |
 | 3. Entorno | 04/12/2026 | Python 3.13.18 (uv python pin 3.13); uv sync correcto: 69 paquetes; uv.lock generado | Humano: entorno |
-| 4a. Cadena: tester | | N tests: N failed, 0 passed, 0 errores | |
-| 4b. Cadena: desarrollador | | N passed; mypy y Ruff sin errores | |
-| 4c. Cadena: QA vuelta 1 | | Veredicto: … (N KO, N WARNING) | |
-| 4d. Bucle automático | | Vueltas de QA: … y qué corrigió cada una (o «no hizo falta») | |
-| 5. Decisiones del humano | | Por qué paró la cadena y qué se decidió (o «no hizo falta») | |
+| 4a. Cadena: tester | 04/12/2026 | 71 tests: 71 failed, 0 passed, 0 errores; existen las 4 pruebas de la rúbrica | Tester: fase roja |
+| 4b. Cadena: desarrollador | 04/12/2026 | 1.er intento: 70 passed y 1 failed por un conflicto con el test de CA-35 (error del propio test), y la cadena paró. Tras corregir el test: 71 passed; mypy y Ruff sin errores | Tester: corrección CA-35 y Desarrollador: verde |
+| 4c. Cadena: QA vuelta 1 | 04/12/2026 | KO: 1 KO (se guardaba al apagar la app, contra §6.12 y CA-50) y 3 WARNING | QA vuelta 1 |
+| 4d. Bucle automático | 04/12/2026 | Vuelta 1: el desarrollador quita guardar() del lifespan → QA vuelta 2: OK con warnings (0 KO, 3 WARNING). Vuelta 3, decidida por el humano: el tester refuerza el test de CA-50 (W-1) → QA vuelta 3: OK (0 KO, 0 WARNING) | Desarrollador: corrección vuelta 1, QA vuelta 2, Tester: corrección vuelta 2 y QA vuelta 3 |
+| 5. Decisiones del humano | 04/12/2026 | La cadena paró por un conflicto con el test de CA-35: es un error del test, se corrige y se continúa. WARNING de la vuelta 2: W-1 se corrige (vuelta 3); W-2 (parámetro id) y W-3 (mutación en el sitio) se aceptan | — |
 | 6. Verificación final | | pytest, mypy, Ruff y prueba manual de la API: … | |
