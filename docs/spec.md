@@ -374,17 +374,20 @@ Todas están aplicadas en esta spec.
 | 28 | Ids no válidos en la ruta | No numérico 422; número inexistente (incluidos 0 y negativos) 404. | §6.11, CA-18, CA-19 |
 | 29 | Todo lo no previsto | Comportamiento por defecto de FastAPI y Pydantic v2 (`null`, campos desconocidos ignorados, fechas ISO). | §3, §5 |
 
-### 10.2. Dudas nuevas (suposiciones del arquitecto, pendientes de confirmar)
+### 10.2. Dudas nuevas del arquitecto (resueltas por el humano tras revisar la spec)
 
-| ID | Duda | Pregunta al humano | Suposición mientras tanto |
-|---|---|---|---|
-| D-01 | La decisión 17 dice «error claro», pero no qué excepción ni qué cuenta como «corrupto». | ¿Qué excepción lanza `cargar()` y qué casos son «corrupto»? | `ValueError` con mensaje que empieza por `"Fichero de datos corrupto"` y la ruta. Es corrupto: JSON inválido (incluido fichero vacío), raíz que no es un objeto con `empleados` y `contratos` como listas, o elementos que no cumplen el modelo de salida. No se intenta reparar nada. (§6.12, CA-51) |
-| D-02 | `app/db/` está en `.gitignore` y puede no existir. | ¿`guardar()` debe crear la carpeta? | Sí: `guardar()` crea `app/db/` (`mkdir(parents=True, exist_ok=True)`) antes de escribir. (§6.12) |
-| D-03 | Formato físico del fichero JSON. | ¿Importa el formato (sangría, codificación)? | UTF-8, `indent=2`, `ensure_ascii=False`, serializado con `model_dump(mode="json")`. Los tests solo comparan el contenido parseado. (§6.12) |
-| D-04 | Prioridad de errores en `POST /empleados/{id}/contratos` cuando el cuerpo es inválido **y** el empleado no existe o está de baja. | ¿Qué error prevalece? | El de FastAPI: 422 primero (se valida antes de ejecutar el endpoint), después 404 y por último 409. (§6.7) |
-| D-05 | Dónde viven los almacenes en memoria y cómo se calcula el siguiente id. | ¿Contadores persistidos o calculados? | Listas `storage.empleados` y `storage.contratos`, modificadas en el sitio. El siguiente id se calcula como máximo + 1 en cada alta (equivale a no reutilizar porque no hay borrado físico). No se guardan contadores en el JSON. (§6.1, §7) |
-| D-06 | `requirements.txt` no existe todavía y el README explica la instalación con pip. | ¿Se genera al final? | Sí, lo genera el humano en la entrega con `uv export` (paso 6 de `docs/flujo.md`). El README lo indica. |
-| D-07 | Dependencias y reglas de Ruff. | ¿Falta alguna? | No se echa en falta ninguna: `fastapi[standard]` incluye `email-validator` (para `EmailStr`) y `httpx` va en el grupo `dev`. Opcionalmente, el plugin `pydantic.mypy` daría un tipado más preciso de los modelos, pero no es necesario y no se añade. |
+Todas están resueltas: el humano ha confirmado cada suposición tal como estaba, sin cambios de
+contenido. Se numeran `N-xx` para no confundirlas con las 29 decisiones de la sección 10.1.
+
+| ID | Duda | Pregunta al humano | Suposición | Estado y decisión |
+|---|---|---|---|---|
+| N-01 | La decisión 17 dice «error claro», pero no qué excepción ni qué cuenta como «corrupto». | ¿Qué excepción lanza `cargar()` y qué casos son «corrupto»? | `ValueError` con mensaje que empieza por `"Fichero de datos corrupto"` y la ruta. Es corrupto: JSON inválido (incluido fichero vacío), raíz que no es un objeto con `empleados` y `contratos` como listas, o elementos que no cumplen el modelo de salida. No se intenta reparar nada. (§6.12, CA-51) | Resuelta. Decisión del humano: se confirma la suposición. |
+| N-02 | `app/db/` está en `.gitignore` y puede no existir. | ¿`guardar()` debe crear la carpeta? | Sí: `guardar()` crea `app/db/` (`mkdir(parents=True, exist_ok=True)`) antes de escribir. (§6.12) | Resuelta. Decisión del humano: se confirma la suposición. |
+| N-03 | Formato físico del fichero JSON. | ¿Importa el formato (sangría, codificación)? | UTF-8, `indent=2`, `ensure_ascii=False`, serializado con `model_dump(mode="json")`. Los tests solo comparan el contenido parseado. (§6.12) | Resuelta. Decisión del humano: se confirma la suposición. |
+| N-04 | Prioridad de errores en `POST /empleados/{id}/contratos` cuando el cuerpo es inválido **y** el empleado no existe o está de baja. | ¿Qué error prevalece? | El de FastAPI: 422 primero (se valida antes de ejecutar el endpoint), después 404 y por último 409. (§6.7) | Resuelta. Decisión del humano: se confirma la suposición. |
+| N-05 | Dónde viven los almacenes en memoria y cómo se calcula el siguiente id. | ¿Contadores persistidos o calculados? | Listas `storage.empleados` y `storage.contratos`, modificadas en el sitio. El siguiente id se calcula como máximo + 1 en cada alta (equivale a no reutilizar porque no hay borrado físico). No se guardan contadores en el JSON. (§6.1, §7) | Resuelta. Decisión del humano: se confirma la suposición. |
+| N-06 | `requirements.txt` no existe todavía y el README explica la instalación con pip. | ¿Se genera al final? | Sí, lo genera el humano en la entrega con `uv export` (paso 6 de `docs/flujo.md`). El README lo indica. | Resuelta. Decisión del humano: se confirma la suposición. |
+| N-07 | Dependencias y reglas de Ruff. | ¿Falta alguna? | No se echa en falta ninguna: `fastapi[standard]` incluye `email-validator` (para `EmailStr`) y `httpx` va en el grupo `dev`. Opcionalmente, el plugin `pydantic.mypy` daría un tipado más preciso de los modelos, pero no es necesario y no se añade. | Resuelta. Decisión del humano: se confirma la suposición. |
 
 ## 11. Trazabilidad con la rúbrica
 
