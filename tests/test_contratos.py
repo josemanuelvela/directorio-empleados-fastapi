@@ -115,7 +115,10 @@ def test_contratos_ids_globales(client: TestClient) -> None:
 def test_contrato_ignora_ids_del_cuerpo(client: TestClient) -> None:
     # CA-35
     crear_empleado(client)
-    contrato = crear_contrato(client, 1, id_contrato=77, id_empleado=5)
+    cuerpo = {**CONTRATO_VALIDO, "id_contrato": 77, "id_empleado": 5}
+    respuesta = client.post("/empleados/1/contratos", json=cuerpo)
+    assert respuesta.status_code == 201
+    contrato = respuesta.json()
     assert contrato["id_contrato"] == 1
     assert contrato["id_empleado"] == 1
 
