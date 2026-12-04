@@ -1,15 +1,49 @@
 """Carga y guardado de los datos en app/db/empleados.json."""
 
+import json
 from pathlib import Path
 
+from pydantic import ValidationError
+
+from app.models import Contrato, Empleado
+
 RUTA_DATOS = Path(__file__).resolve().parent / "db" / "empleados.json"
+
+empleados: list[Empleado] = []
+contratos: list[Contrato] = []
 
 
 def cargar() -> None:
     """Carga los empleados y contratos del fichero de datos en memoria."""
-    pass
+    empleados.clear()
+    contratos.clear()
+    if not RUTA_DATOS.exists():
+        return
+    try:
+        datos = json.loads(RUTA_DATOS.read_text(encoding="utf-8"))
+        if not (
+            isinstance(datos, dict)
+            and isinstance(datos.get("empleados"), list)
+            and isinstance(datos.get("contratos"), list)
+        ):
+            raise ValueError("estructura inesperada")
+        nuevos_empleados = [Empleado.model_validate(e) for e in datos["empleados"]]
+        nuevos_contratos = [Contrato.model_validate(c) for c in datos["contratos"]]
+    except (ValueError, ValidationError) as error:
+        raise ValueError(
+            f"Fichero de datos corrupto: {RUTA_DATOS} ({error})"
+        ) from error
+    empleados.extend(nuevos_empleados)
+    contratos.extend(nuevos_contratos)
 
 
 def guardar() -> None:
     """Guarda los empleados y contratos en memoria en el fichero de datos."""
-    pass
+    datos = {
+        "empleados": [e.model_dump(mode="json") for e in empleados],
+        "contratos": [c.model_dump(mode="json") for c in contratos],
+    }
+    RUTA_DATOS.parent.mkdir(parents=True, exist_ok=True)
+    RUTA_DATOS.write_text(
+        json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
