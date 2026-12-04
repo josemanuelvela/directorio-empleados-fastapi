@@ -375,13 +375,12 @@ def test_persistencia_sobrevive_a_reinicio(client: TestClient) -> None:
         assert crear_empleado(segundo, nombre="Eva")["id"] == 3
 
 
-def test_fichero_inexistente_arranca_vacio_sin_crearlo(
-    client: TestClient, ruta_datos: Path
-) -> None:
+def test_fichero_inexistente_arranca_vacio_sin_crearlo(ruta_datos: Path) -> None:
     # CA-50
-    respuesta = client.get("/empleados")
-    assert respuesta.status_code == 200
-    assert respuesta.json() == []
+    with TestClient(app) as c:
+        respuesta = c.get("/empleados")
+        assert respuesta.status_code == 200
+        assert respuesta.json() == []
     assert not ruta_datos.exists()
 
 
