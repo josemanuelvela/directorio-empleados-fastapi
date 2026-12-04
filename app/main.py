@@ -11,10 +11,9 @@ from app.routers import contratos, empleados
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Carga los datos al arrancar y los guarda al parar."""
+    """Carga los datos al arrancar."""
     storage.cargar()
     yield
-    storage.guardar()
 
 
 app = FastAPI(title="Directorio de empleados y contratos", lifespan=lifespan)
