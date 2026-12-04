@@ -1,0 +1,37 @@
+{
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
+  "permissions": {
+    "allow": [
+      "Bash(uv run --no-sync python --version)",
+      "Bash(uv run --no-sync python -m pytest:*)",
+      "Bash(uv run --no-sync python -B -m pytest:*)",
+      "Bash(uv run --no-sync python -m mypy:*)",
+      "Bash(uv run --no-sync python -B -m mypy:*)",
+      "Bash(uv run --no-sync ruff:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)"
+    ],
+    "deny": [
+      "Bash(uv add:*)",
+      "Bash(uv remove:*)",
+      "Bash(uv sync:*)",
+      "Bash(uv lock:*)",
+      "Bash(uv pip:*)",
+      "Bash(uv tool install:*)",
+      "Bash(pip:*)",
+      "Bash(pip3:*)",
+      "Bash(python -m pip:*)",
+      "Bash(uv run --no-sync python -m pip:*)",
+      "Bash(sudo:*)",
+      "Bash(printenv)",
+      "Bash(env)",
+      "Read(./**/.env)",
+      "Read(./**/.env.*)"
+    ]
+  }
+}

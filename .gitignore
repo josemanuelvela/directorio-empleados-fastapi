@@ -1,0 +1,12 @@
+# Entorno y cachés: se regeneran, no se versionan
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Datos de ejecución de la API (los crea guardar() al usarla)
+app/db/
+
+# Zip de la entrega (se genera con git archive)
+*.zip
