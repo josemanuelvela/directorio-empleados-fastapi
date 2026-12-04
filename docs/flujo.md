@@ -207,7 +207,7 @@ la fase roja.
 | 0. Preparación y decisiones previas | 04/12/2026 | Arnés de agentes, configuración y 29 decisiones funcionales en `docs/enunciado.md` | Primer commit del repositorio |
 | 1. Arquitecto v1 | 04/12/2026 | 52 criterios de aceptación, 10 tareas; 29 decisiones previas aplicadas; 7 dudas nuevas (D-01 a D-07) con suposición; pyproject.toml con [tool.mypy] | Arquitecto v1 |
 | 2. Arquitecto v2 | 04/12/2026 | Dudas nuevas confirmadas por el humano y marcadas como resueltas; renumeradas de D-01…D-07 a N-01…N-07 para no confundirlas con las 29 decisiones; sin dudas abiertas. Solo cambia docs/spec.md | Arquitecto v2 |
-| 3. Entorno | | Python 3.13.x; `uv sync` correcto | |
+| 3. Entorno | 04/12/2026 | Python 3.13.18 (uv python pin 3.13); uv sync correcto: 69 paquetes; uv.lock generado | Humano: entorno |
 | 4a. Cadena: tester | | N tests: N failed, 0 passed, 0 errores | |
 | 4b. Cadena: desarrollador | | N passed; mypy y Ruff sin errores | |
 | 4c. Cadena: QA vuelta 1 | | Veredicto: … (N KO, N WARNING) | |
