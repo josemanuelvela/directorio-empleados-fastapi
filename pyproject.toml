@@ -1,0 +1,24 @@
+[project]
+name = "directorio-empleados"
+version = "0.1.0"
+description = "API REST de empleados y contratos (Actividad 1, módulo 2)"
+requires-python = "==3.13.*"
+dependencies = ["fastapi[standard]"]  # incluye uvicorn, el comando fastapi y email-validator
+
+[dependency-groups]
+dev = ["pytest", "httpx", "mypy", "ruff"]
+
+[tool.fastapi]
+entrypoint = "app.main:app"
+
+[tool.mypy]
+disallow_untyped_defs = true  # error si una función no tiene tipos completos
+
+[tool.ruff]
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "N", "B", "UP"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path"]

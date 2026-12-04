@@ -205,7 +205,7 @@ la fase roja.
 | Paso | Fecha | Resultado | Commit |
 |---|---|---|---|
 | 0. Preparación y decisiones previas | 04/12/2026 | Arnés de agentes, configuración y 29 decisiones funcionales en `docs/enunciado.md` | Primer commit del repositorio |
-| 1. Arquitecto v1 | | N criterios de aceptación, N tareas; 29 decisiones previas aplicadas; N dudas nuevas | |
+| 1. Arquitecto v1 | 04/12/2026 | 52 criterios de aceptación, 10 tareas; 29 decisiones previas aplicadas; 7 dudas nuevas (D-01 a D-07) con suposición; pyproject.toml con [tool.mypy] | Arquitecto v1 |
 | 2. Arquitecto vN | | Dudas nuevas resueltas: … (o «sin dudas nuevas: paso omitido») | |
 | 3. Entorno | | Python 3.13.x; `uv sync` correcto | |
 | 4a. Cadena: tester | | N tests: N failed, 0 passed, 0 errores | |

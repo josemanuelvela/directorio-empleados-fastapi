@@ -1,0 +1,400 @@
+# Especificación: directorio de empleados y contratos
+
+Fuente de verdad del proyecto. La escribe el arquitecto a partir de `docs/enunciado.md` (incluidas
+sus «Decisiones del humano», que se aplican aquí). Cualquier cambio pasa por revisión humana.
+
+## 1. Objetivo
+
+API REST que mantiene el directorio de empleados de una empresa (alta, consulta, listado con
+filtros, actualización y baja lógica) y los contratos laborales de cada empleado (registro y
+listado con filtro de vencidos). Los datos se guardan en `app/db/empleados.json`: se cargan al
+arrancar y se guardan tras cada cambio.
+
+## 2. Stack
+
+El indicado en `AGENTS.md`.
+
+## 3. Modelo de datos
+
+Se separan los modelos de **entrada** (lo que envía el cliente) y de **salida** (lo que devuelve
+la API) porque los identificadores, `id_empleado` y `activo` los decide el servidor: si el cliente
+los envía, no forman parte del modelo de entrada y se ignoran.
+
+Los campos desconocidos del cuerpo se ignoran (comportamiento por defecto de Pydantic v2). Las
+fechas usan formato ISO `AAAA-MM-DD`.
+
+### 3.1. Empleado
+
+**Entrada: `EmpleadoCrear`** (cuerpo de `POST /empleados` y de `PUT /empleados/{id}`)
+
+| Campo | Tipo | Obligatorio | Por defecto | Reglas de validación |
+|---|---|---|---|---|
+| `nombre` | `str` | Sí | — | Se recortan los espacios de los extremos. Después de recortar: longitud mínima 1 y máxima 100. Si no, 422. |
+| `email` | `EmailStr` | Sí | — | Email válido según `EmailStr`; si no, 422. Se acepta la normalización de `EmailStr` (dominio en minúsculas). No es único. |
+| `cargo` | `Cargo` (enum) | Sí | — | Uno de los valores exactos del enum `Cargo`; cualquier otro (incluidas variantes con mayúsculas) da 422. |
+
+**Salida: `Empleado`**
+
+| Campo | Tipo | Obligatorio | Por defecto | Reglas / origen |
+|---|---|---|---|---|
+| `id` | `int` | Sí | — | Asignado por el servidor: entero autoincremental desde 1, sin reutilizar. |
+| `nombre` | `str` | Sí | — | El recibido, ya recortado. |
+| `email` | `str` (email) | Sí | — | El recibido, normalizado por `EmailStr`. |
+| `cargo` | `Cargo` | Sí | — | El recibido. |
+| `activo` | `bool` | Sí | `true` | Todo empleado nuevo empieza con `true`. Solo pasa a `false` con `DELETE`. |
+
+La salida de un empleado **no** incluye sus contratos.
+
+### 3.2. Contrato
+
+**Entrada: `ContratoCrear`** (cuerpo de `POST /empleados/{id}/contratos`)
+
+| Campo | Tipo | Obligatorio | Por defecto | Reglas de validación |
+|---|---|---|---|---|
+| `fecha_inicio` | `date` | Sí | — | Fecha ISO válida; si no, 422. Puede ser futura. |
+| `fecha_fin` | `date \| None` | No | `None` | `None` significa «sin fecha de fin». Si viene informada, debe ser **igual o posterior** a `fecha_inicio`; si no, 422. |
+| `salario_anual` | `float` | Sí | — | Estrictamente mayor que 0 (`gt=0`); si no, 422. Se aceptan enteros JSON (`30000`), que se devuelven como número. |
+| `tipo` | `TipoContrato` (enum) | Sí | — | Uno de los valores exactos del enum `TipoContrato`; cualquier otro da 422. |
+
+`id_empleado` **no** va en el cuerpo: se toma de la ruta. `id_contrato` tampoco: lo asigna el
+servidor.
+
+**Salida: `Contrato`**
+
+| Campo | Tipo | Obligatorio | Por defecto | Reglas / origen |
+|---|---|---|---|---|
+| `id_contrato` | `int` | Sí | — | Asignado por el servidor: entero autoincremental global (no por empleado) desde 1, sin reutilizar. |
+| `id_empleado` | `int` | Sí | — | El `{id}` de la ruta. |
+| `fecha_inicio` | `date` | Sí | — | La recibida. |
+| `fecha_fin` | `date \| None` | Sí (puede ser `null`) | `null` | La recibida; se devuelve `null` si no se envió. |
+| `salario_anual` | `float` | Sí | — | El recibido. |
+| `tipo` | `TipoContrato` | Sí | — | El recibido. |
+
+## 4. Enumerados
+
+Ambos son `StrEnum`. Los valores son **exactos, en minúsculas y sin tildes**: «prácticas» se envía
+y se devuelve como `practicas`. Cualquier otro valor (incluido `prácticas` con tilde o `Manager`
+con mayúscula) da 422.
+
+| Enum | Campo | Valores |
+|---|---|---|
+| `Cargo` | `cargo` | `desarrollador`, `analista`, `manager`, `soporte` |
+| `TipoContrato` | `tipo` | `indefinido`, `temporal`, `practicas` |
+
+## 5. Endpoints
+
+Son exactamente estos siete. El `{id}` de la ruta es el `id` del empleado y se declara como `int`.
+
+| # | Método | Ruta | Parámetros | Respuesta correcta | Errores |
+|---|---|---|---|---|---|
+| 1 | `POST` | `/empleados` | body: `EmpleadoCrear` | **201**, `Empleado` creado (`activo=true`) | **422** body inválido |
+| 2 | `GET` | `/empleados` | query: `cargo: Cargo \| None`, `activo: bool \| None` | **200**, lista de `Empleado` ordenada por `id` | **422** `cargo` fuera del enum o `activo` no booleano |
+| 3 | `GET` | `/empleados/{id}` | path: `id: int` | **200**, `Empleado` | **404** `"Empleado no encontrado"`; **422** `id` no numérico |
+| 4 | `PUT` | `/empleados/{id}` | path: `id: int`; body: `EmpleadoCrear` | **200**, `Empleado` actualizado | **404** `"Empleado no encontrado"`; **422** body inválido o `id` no numérico |
+| 5 | `DELETE` | `/empleados/{id}` | path: `id: int` | **200**, `Empleado` con `activo=false` | **404** `"Empleado no encontrado"`; **422** `id` no numérico |
+| 6 | `POST` | `/empleados/{id}/contratos` | path: `id: int`; body: `ContratoCrear` | **201**, `Contrato` creado | **404** `"Empleado no encontrado"`; **409** `"El empleado está dado de baja"`; **422** body inválido o `id` no numérico |
+| 7 | `GET` | `/empleados/{id}/contratos` | path: `id: int`; query: `vencidos: bool \| None` | **200**, lista de `Contrato` del empleado ordenada por `id_contrato` | **404** `"Empleado no encontrado"`; **422** `vencidos` no booleano o `id` no numérico |
+
+Formato de los errores:
+
+- **404** y **409**: `{"detail": "<mensaje exacto>"}`, lanzados con `HTTPException`.
+- **422**: el cuerpo por defecto de FastAPI (`{"detail": [...]}`); los tests solo comprueban el código.
+
+Los listados devuelven una **lista JSON directa** (`[...]`), sin envoltorio ni paginación.
+
+Los endpoints 1 a 5 van en `app/routers/empleados.py` y los 6 y 7 en `app/routers/contratos.py`.
+
+## 6. Reglas de negocio
+
+1. **Identificadores.** Los asigna el servidor. El siguiente `id` de empleado es el máximo de los
+   existentes + 1 (o 1 si no hay ninguno); igual para `id_contrato`, con un contador global para
+   todos los empleados. Como nunca se borra físicamente nada, esto equivale a «no reutilizar ids» y
+   continúa correctamente tras reiniciar la app.
+2. **Alta.** Todo empleado nuevo tiene `activo=true`. Si el cliente envía `id` o `activo`, se
+   ignoran. Pueden existir varios empleados con el mismo email.
+3. **Filtros de `GET /empleados`.** `cargo` y `activo` son opcionales. Si vienen los dos se
+   combinan con **Y**. Sin filtros se listan **todos**, incluidos los dados de baja.
+4. **Actualización (`PUT`).** Sustitución completa de `nombre`, `email` y `cargo` con el mismo
+   modelo que el alta (los tres obligatorios). **No cambia `id` ni `activo`**, aunque vengan en el
+   cuerpo. Se permite sobre un empleado dado de baja, que sigue dado de baja.
+5. **Baja lógica (`DELETE`).** Pone `activo=false` y devuelve el empleado. Es idempotente: repetirla
+   devuelve 200 igual. No borra nada ni modifica sus contratos.
+6. **Asociación de contratos.** Un contrato se registra siempre a través de la ruta del empleado:
+   su `id_empleado` es el `{id}` de la ruta. Si el empleado no existe, 404; si existe pero está
+   dado de baja (`activo=false`), 409 `"El empleado está dado de baja"`. Se permiten contratos
+   solapados en el tiempo y `fecha_inicio` futura.
+7. **Orden de comprobaciones en `POST /empleados/{id}/contratos`.** Primero la validación de
+   FastAPI (ruta y cuerpo: 422), después la existencia del empleado (404) y por último si está de
+   baja (409).
+8. **Vencido.** Un contrato está vencido si tiene `fecha_fin` y `fecha_fin < date.today()`. Un
+   contrato que termina hoy sigue vigente hoy; uno sin `fecha_fin` nunca vence.
+9. **Filtro `vencidos`.** Opcional. Sin parámetro: todos los contratos del empleado;
+   `vencidos=true`: solo los vencidos; `vencidos=false`: solo los no vencidos.
+10. **Contratos de empleados dados de baja.** `GET /empleados/{id}/contratos` funciona también con
+    empleados dados de baja. Un empleado sin contratos devuelve 200 con `[]`.
+11. **Ids de ruta.** Un id no numérico (`/empleados/abc`) da 422 (FastAPI). Un número que no existe,
+    incluidos `0` y negativos, da 404.
+12. **Persistencia.**
+    - Un único fichero `app/db/empleados.json` con la forma `{"empleados": [...], "contratos": [...]}`.
+    - `cargar()` se ejecuta en el lifespan al arrancar. Si el fichero **no existe**, los almacenes
+      quedan vacíos y no se crea el fichero. Si existe pero **está corrupto** (no es JSON válido, no
+      es un objeto con las claves `empleados` y `contratos` como listas, o algún elemento no cumple
+      el modelo de salida), `cargar()` lanza `ValueError` con un mensaje que empieza por
+      `"Fichero de datos corrupto"` e incluye la ruta, y **no modifica el fichero**.
+    - `guardar()` se llama tras cada operación que cambia datos (`POST` y `PUT` de empleados,
+      `DELETE`, `POST` de contratos). Crea la carpeta `app/db/` si no existe y escribe el fichero
+      completo (escritura directa, no atómica) en UTF-8, con `indent=2` y `ensure_ascii=False`,
+      serializando con `model_dump(mode="json")` (fechas ISO, `fecha_fin` sin valor como `null`).
+    - Las operaciones de solo lectura (`GET`) no escriben el fichero.
+
+## 7. Contrato para los tests
+
+Lo que el tester necesita para aislar cada test:
+
+- La app se importa como `from app.main import app`, y el almacenamiento como
+  `from app import storage`.
+- `app/storage.py` define `RUTA_DATOS`, la ruta de `app/db/empleados.json`, calculada con
+  `Path(__file__)`:
+
+  ```python
+  RUTA_DATOS = Path(__file__).resolve().parent / "db" / "empleados.json"
+  ```
+
+  `cargar()` y `guardar()` leen la variable de módulo `RUTA_DATOS` **en cada llamada** (nunca la
+  copian como valor por defecto de un parámetro ni en otra variable), así que los tests la cambian
+  por un fichero temporal con:
+
+  ```python
+  monkeypatch.setattr(storage, "RUTA_DATOS", tmp_path / "empleados.json")
+  ```
+
+  Conviene hacerlo en una fixture `autouse` de `tests/conftest.py`, para que **ningún** test escriba
+  en el fichero real.
+- El fichero tiene la forma `{"empleados": [...], "contratos": [...]}`; cada elemento es el JSON de
+  salida del modelo correspondiente (`Empleado` o `Contrato`). Un test puede preparar datos
+  escribiendo ese fichero en `tmp_path` antes de abrir el cliente.
+- `app/storage.py` define los dos almacenes en memoria, `empleados: list[Empleado]` y
+  `contratos: list[Contrato]`. `cargar()` los **vacía y rellena en el sitio** (sin reasignarlos);
+  `guardar()` los escribe en `RUTA_DATOS`. Los datos se cargan en el lifespan de la app y se
+  guardan con `guardar()` tras cada cambio.
+- Los tests usan `with TestClient(app) as client:`; sin `with` no se ejecuta el lifespan ni, por
+  tanto, `cargar()`. Como `cargar()` vacía los almacenes, cada test que abre su propio cliente con
+  un `RUTA_DATOS` temporal nuevo empieza sin datos.
+- Un fichero corrupto hace que la entrada en `with TestClient(app)` lance `ValueError`
+  (`pytest.raises(ValueError)`).
+- Los tests usan emails en minúsculas con dominio realista (por ejemplo, `ana@empresa.com`) y, para
+  el filtro de vencidos, fechas fijas lejanas (`2000-…` vencido, `2999-…` vigente).
+
+## 8. Criterios de aceptación
+
+Salvo que se indique otra cosa, cada criterio parte de un `RUTA_DATOS` temporal vacío (fichero
+inexistente) y un cliente abierto con `with TestClient(app) as client:`. «Empleado válido» es, por
+ejemplo, `{"nombre": "Ana López", "email": "ana@empresa.com", "cargo": "desarrollador"}`. «Contrato
+válido» es, por ejemplo, `{"fecha_inicio": "2024-01-01", "fecha_fin": "2024-12-31",
+"salario_anual": 30000.0, "tipo": "temporal"}`.
+
+### Alta de empleados
+
+- **CA-01** (prueba obligatoria: alta correcta). `POST /empleados` con un empleado válido → **201** y
+  JSON `{"id": 1, "nombre": "Ana López", "email": "ana@empresa.com", "cargo": "desarrollador", "activo": true}`.
+- **CA-02**. Dos altas válidas seguidas → la segunda devuelve **201** con `id` = 2.
+- **CA-03** (prueba obligatoria: validación rechazada). `POST /empleados` con `email`
+  `"no-es-un-email"` → **422**; después, `GET /empleados` devuelve `[]`.
+- **CA-04**. `POST /empleados` con `cargo` `"director"` → **422**. Con `cargo` `"Manager"` → **422**.
+- **CA-05**. `POST /empleados` con `nombre` `""` → **422**; con `nombre` `"   "` → **422**.
+- **CA-06**. `POST /empleados` con `nombre` de 101 caracteres → **422**; con 100 caracteres →
+  **201**; con `"  Ana  "` → **201** y `nombre` = `"Ana"`.
+- **CA-07**. `POST /empleados` sin `email` (o sin `nombre`, o sin `cargo`) → **422**.
+- **CA-08**. `POST /empleados` con un empleado válido más `"id": 99` y `"activo": false` → **201**,
+  `id` = 1 y `activo` = `true`.
+- **CA-09**. Dos altas válidas con el mismo `email` → ambas **201**, con `id` 1 y 2.
+- **CA-10**. Se aceptan los cuatro cargos: altas con `cargo` `desarrollador`, `analista`, `manager`
+  y `soporte` → **201** cada una, con el `cargo` devuelto igual al enviado.
+
+### Listado de empleados
+
+- **CA-11**. `GET /empleados` sin datos → **200** y `[]`.
+- **CA-12**. Con tres empleados (ids 1, 2, 3) y el 2 dado de baja, `GET /empleados` → **200** y una
+  lista de 3 elementos con `id` en orden `[1, 2, 3]`, incluido el dado de baja.
+- **CA-13** (prueba obligatoria: listado con filtros). Con empleados de cargos `desarrollador`,
+  `analista` y `analista`, `GET /empleados?cargo=analista` → **200** y solo los 2 analistas (todos
+  con `cargo` = `"analista"`).
+- **CA-14**. Con 3 empleados y el 2 dado de baja: `GET /empleados?activo=false` → **200** y solo el
+  empleado 2; `GET /empleados?activo=true` → **200** y solo los empleados 1 y 3.
+- **CA-15**. Con un analista activo (id 1), un analista dado de baja (id 2) y un desarrollador activo
+  (id 3), `GET /empleados?cargo=analista&activo=true` → **200** y solo el empleado 1.
+- **CA-16**. `GET /empleados?cargo=director` → **422**. `GET /empleados?activo=quizas` → **422**.
+
+### Detalle de empleado
+
+- **CA-17**. Tras dar de alta un empleado, `GET /empleados/1` → **200** con los mismos campos que
+  devolvió el alta y sin clave `contratos`.
+- **CA-18**. `GET /empleados/999` → **404** y `{"detail": "Empleado no encontrado"}`. Igual con
+  `GET /empleados/0` y `GET /empleados/-1`.
+- **CA-19**. `GET /empleados/abc` → **422**.
+
+### Actualización de empleado
+
+- **CA-20**. Con el empleado 1 dado de alta, `PUT /empleados/1` con
+  `{"nombre": "Ana María", "email": "ana.maria@empresa.com", "cargo": "manager"}` → **200** con esos
+  valores, `id` = 1 y `activo` = `true`; un `GET /empleados/1` posterior devuelve lo mismo.
+- **CA-21**. Con el empleado 1 dado de baja, `PUT /empleados/1` con datos válidos → **200**, datos
+  actualizados y `activo` = `false`.
+- **CA-22**. Con el empleado 1 activo, `PUT /empleados/1` con datos válidos más `"id": 50` y
+  `"activo": false` → **200**, `id` = 1 y `activo` = `true`.
+- **CA-23**. `PUT /empleados/999` con datos válidos → **404** y
+  `{"detail": "Empleado no encontrado"}`.
+- **CA-24**. Con el empleado 1 dado de alta, `PUT /empleados/1` sin `cargo` → **422**; con `email`
+  `"no-es-un-email"` → **422**; en ambos casos un `GET /empleados/1` posterior devuelve los datos
+  originales.
+
+### Baja lógica
+
+- **CA-25**. Con el empleado 1 activo, `DELETE /empleados/1` → **200** con `activo` = `false`;
+  `GET /empleados/1` devuelve `activo` = `false`.
+- **CA-26**. Repetir `DELETE /empleados/1` sobre el empleado ya dado de baja → **200** con
+  `activo` = `false`.
+- **CA-27**. `DELETE /empleados/999` → **404** y `{"detail": "Empleado no encontrado"}`.
+- **CA-28**. Con el empleado 1 con un contrato registrado, `DELETE /empleados/1` y después
+  `GET /empleados/1/contratos` → **200** con el contrato sin cambios.
+
+### Registro de contratos
+
+- **CA-29** (prueba obligatoria: registro de contrato). Con el empleado 1 activo,
+  `POST /empleados/1/contratos` con un contrato válido → **201** y JSON
+  `{"id_contrato": 1, "id_empleado": 1, "fecha_inicio": "2024-01-01", "fecha_fin": "2024-12-31", "salario_anual": 30000.0, "tipo": "temporal"}`;
+  `GET /empleados/1/contratos` lo incluye.
+- **CA-30**. `POST /empleados/1/contratos` sin `fecha_fin` y con `tipo` `"indefinido"` → **201** y
+  `fecha_fin` = `null`.
+- **CA-31**. Con `fecha_fin` igual a `fecha_inicio` (`"2024-01-01"`) → **201**. Con `fecha_inicio`
+  `"2024-06-01"` y `fecha_fin` `"2024-01-01"` → **422**.
+- **CA-32**. Con `salario_anual` `0` → **422**; con `-1000` → **422**.
+- **CA-33**. Con `tipo` `"practicas"` → **201** y `tipo` = `"practicas"`. Con `tipo` `"prácticas"`
+  → **422**; con `"fijo"` → **422**.
+- **CA-34**. Con los empleados 1 y 2 activos: contrato para el 1 → `id_contrato` = 1; contrato para
+  el 2 → `id_contrato` = 2, `id_empleado` = 2; otro para el 1 → `id_contrato` = 3.
+- **CA-35**. Con el empleado 1 activo, `POST /empleados/1/contratos` con un contrato válido más
+  `"id_contrato": 77` e `"id_empleado": 5` → **201**, `id_contrato` = 1 e `id_empleado` = 1.
+- **CA-36**. `POST /empleados/999/contratos` con un contrato válido → **404** y
+  `{"detail": "Empleado no encontrado"}`.
+- **CA-37**. Con el empleado 1 dado de baja, `POST /empleados/1/contratos` con un contrato válido →
+  **409** y `{"detail": "El empleado está dado de baja"}`; `GET /empleados/1/contratos` → `[]`.
+- **CA-38**. `POST /empleados/1/contratos` sin `fecha_inicio` (o sin `salario_anual`, o sin `tipo`)
+  → **422**. Con `fecha_inicio` `"2024-13-01"` → **422**.
+- **CA-39**. Con `fecha_inicio` `"2999-01-01"` y sin `fecha_fin` → **201**.
+
+### Listado de contratos
+
+Datos de partida para CA-40 a CA-42: empleado 1 activo con tres contratos, en este orden:
+A (`fecha_fin` `"2000-12-31"`, vencido), B (`fecha_fin` `"2999-12-31"`, vigente) y C (sin
+`fecha_fin`), todos con `fecha_inicio` `"2000-01-01"`; y empleado 2 activo con un contrato D
+(`fecha_fin` `"2000-06-30"`).
+
+- **CA-40**. `GET /empleados/1/contratos` → **200** y los contratos A, B y C (`id_contrato` en orden
+  `[1, 2, 3]`), todos con `id_empleado` = 1; no aparece D.
+- **CA-41**. `GET /empleados/1/contratos?vencidos=true` → **200** y solo el contrato A.
+- **CA-42**. `GET /empleados/1/contratos?vencidos=false` → **200** y solo los contratos B y C.
+- **CA-43**. Con el empleado 1 sin contratos, `GET /empleados/1/contratos` → **200** y `[]`.
+- **CA-44**. `GET /empleados/999/contratos` → **404** y `{"detail": "Empleado no encontrado"}`.
+- **CA-45**. Con el empleado 1 con un contrato y después dado de baja, `GET /empleados/1/contratos`
+  → **200** con ese contrato.
+- **CA-46**. `GET /empleados/1/contratos?vencidos=quizas` → **422**.
+
+### Persistencia
+
+- **CA-47**. Tras `POST /empleados` válido, el fichero `RUTA_DATOS` existe y su JSON es
+  `{"empleados": [<el empleado devuelto>], "contratos": []}`. Tras `POST /empleados/1/contratos`
+  válido, `contratos` contiene el contrato devuelto, con fechas ISO (`fecha_fin` `null` si no se
+  envió).
+- **CA-48**. Tras `PUT /empleados/1` y tras `DELETE /empleados/1`, el empleado guardado en el
+  fichero refleja el cambio (datos nuevos; `activo` = `false`).
+- **CA-49**. Datos que sobreviven a un reinicio: con un cliente se dan de alta 2 empleados y un
+  contrato; se cierra; con un **segundo** `with TestClient(app)` sobre el mismo `RUTA_DATOS`,
+  `GET /empleados` devuelve los 2 empleados, `GET /empleados/1/contratos` el contrato, y una nueva
+  alta recibe `id` = 3.
+- **CA-50**. Con `RUTA_DATOS` inexistente, abrir el cliente y hacer `GET /empleados` → **200** y
+  `[]`, y el fichero sigue sin existir.
+- **CA-51**. Con `RUTA_DATOS` con contenido `"esto no es json"`, entrar en `with TestClient(app)`
+  lanza `ValueError`, y el contenido del fichero sigue siendo `"esto no es json"`.
+- **CA-52**. Con un fichero previo con empleados de `id` 1 y 5 y un contrato con `id_contrato` 4
+  (del empleado 1, activo): `POST /empleados` válido → `id` = 6; `POST /empleados/1/contratos`
+  válido → `id_contrato` = 5.
+
+## 9. Fuera de alcance
+
+No se implementa ahora, aunque parezca útil:
+
+- Borrar o modificar contratos (`PUT`/`DELETE` de contratos) y consultar un contrato por id.
+- Reactivar empleados (`activo` solo cambia de `true` a `false` con `DELETE`).
+- Borrado físico de empleados.
+- Unicidad del email.
+- Comprobar solapamiento de contratos de un mismo empleado.
+- Actualización parcial (`PATCH`).
+- Incluir los contratos en el detalle del empleado.
+- Paginación, ordenación configurable u otros filtros.
+- Escritura atómica del JSON, bloqueo de concurrencia o base de datos.
+- Autenticación y autorización.
+- Cualquier endpoint distinto de los siete de la sección 5.
+
+## 10. Dudas abiertas y suposiciones
+
+### 10.1. Resueltas por el humano («Decisiones del humano» de `docs/enunciado.md`)
+
+Todas están aplicadas en esta spec.
+
+| # | Punto | Decisión aplicada | Dónde |
+|---|---|---|---|
+| 1 | ¿`fecha_fin` puede faltar? | Opcional, `date \| None`, por defecto `None` («sin fin»). Si viene, `>= fecha_inicio`; si no, 422. | §3.2, CA-30, CA-31 |
+| 2 | ¿Qué es «vencido»? | Con `fecha_fin` y `fecha_fin < date.today()`. Termina hoy = vigente; sin `fecha_fin` nunca vence. `vencidos` opcional: sin él todos, `true` vencidos, `false` no vencidos. | §6.8, §6.9, CA-40 a CA-42 |
+| 3 | ¿Email único? | No. Unicidad fuera de alcance. | §3.1, CA-09, §9 |
+| 4 | ¿Contrato para empleado de baja / inexistente? | Baja: 409 `"El empleado está dado de baja"`. Inexistente: 404. `GET` de contratos funciona con empleados de baja. | §6.6, CA-36, CA-37, CA-45 |
+| 5 | ¿`id` entero o UUID? | Entero autoincremental del servidor desde 1, sin reutilizar; tras arrancar, máximo + 1. Igual para `id_contrato`, contador global. | §6.1, CA-02, CA-34, CA-52 |
+| 6 | ¿Qué hace el `PUT`? | Sustitución completa de `nombre`, `email`, `cargo` con `EmpleadoCrear`. No cambia `id` ni `activo`. 200 / 404 / 422. | §6.4, CA-20 a CA-24 |
+| 7 | ¿`DELETE` y repetición? | 200 con el empleado `activo=false`; idempotente; inexistente 404. | §6.5, CA-25 a CA-27 |
+| 8 | Filtros de `GET /empleados` | Opcionales, combinados con Y; sin filtros, todos (también los de baja); `cargo` fuera del enum 422. | §6.3, CA-12 a CA-16 |
+| 9 | ¿`id_empleado` en el cuerpo del contrato? | No, solo en la ruta. Entrada sin `id_empleado`; salida con él. | §3.2, CA-35 |
+| 10 | ¿Contratos de empleado inexistente? | 404; si existe sin contratos, 200 `[]`. | CA-43, CA-44 |
+| 11 | ¿Límites de `salario_anual`? | Mayor que 0; si no, 422. | §3.2, CA-32 |
+| 12 | ¿Validaciones de `nombre`? | No vacío y máximo 100 caracteres; si no, 422. | §3.1, CA-05, CA-06 |
+| 13 | ¿`id`/`activo` en el alta? | No están en la entrada; se ignoran; `activo=true`. Igual con `id_contrato`. | §6.2, CA-08, CA-35 |
+| 14 | Valores exactos de los enums | Minúsculas sin tildes; otro valor 422. | §4, CA-04, CA-10, CA-33 |
+| 15 | ¿Contratos solapados? | Se permiten; no se comprueba. Fuera de alcance. | §6.6, §9 |
+| 16 | Orden de los listados | Ascendente por `id` / `id_contrato`. | §5, CA-12, CA-40 |
+| 17 | JSON inexistente o corrupto al arrancar | Inexistente: datos vacíos, se crea al primer guardado. Corrupto: la app falla al arrancar con error claro y no lo sobrescribe. | §6.12, CA-50, CA-51 |
+| 18 | Respuesta de `POST` de contratos | 201 con el contrato, incluidos `id_contrato` e `id_empleado`. | §5, CA-29 |
+| 19 | Mensaje exacto del 404 | `"Empleado no encontrado"` en los cinco endpoints con `{id}`. | §5, CA-18, CA-23, CA-27, CA-36, CA-44 |
+| 20 | ¿El detalle incluye contratos? | No. | §3.1, CA-17 |
+| 21 | Formato de los listados | Lista JSON directa, sin envoltorio ni paginación. | §5 |
+| 22 | ¿`PUT` sobre empleado de baja? | Sí; sigue de baja. | §6.4, CA-21 |
+| 23 | ¿Qué pasa con los contratos al dar de baja? | Nada; se conservan. | §6.5, CA-28 |
+| 24 | Mayúsculas del email | Se acepta la normalización de `EmailStr`; los tests usan minúsculas. | §3.1, §7 |
+| 25 | ¿`nombre` con solo espacios? | No: se recorta; si queda vacío, 422. Límite de 100 tras recortar. | §3.1, CA-05, CA-06 |
+| 26 | ¿`fecha_inicio` futura? | Sí. | §3.2, CA-39 |
+| 27 | ¿Guardado atómico? | No; escritura directa. Atómica fuera de alcance. | §6.12, §9 |
+| 28 | Ids no válidos en la ruta | No numérico 422; número inexistente (incluidos 0 y negativos) 404. | §6.11, CA-18, CA-19 |
+| 29 | Todo lo no previsto | Comportamiento por defecto de FastAPI y Pydantic v2 (`null`, campos desconocidos ignorados, fechas ISO). | §3, §5 |
+
+### 10.2. Dudas nuevas (suposiciones del arquitecto, pendientes de confirmar)
+
+| ID | Duda | Pregunta al humano | Suposición mientras tanto |
+|---|---|---|---|
+| D-01 | La decisión 17 dice «error claro», pero no qué excepción ni qué cuenta como «corrupto». | ¿Qué excepción lanza `cargar()` y qué casos son «corrupto»? | `ValueError` con mensaje que empieza por `"Fichero de datos corrupto"` y la ruta. Es corrupto: JSON inválido (incluido fichero vacío), raíz que no es un objeto con `empleados` y `contratos` como listas, o elementos que no cumplen el modelo de salida. No se intenta reparar nada. (§6.12, CA-51) |
+| D-02 | `app/db/` está en `.gitignore` y puede no existir. | ¿`guardar()` debe crear la carpeta? | Sí: `guardar()` crea `app/db/` (`mkdir(parents=True, exist_ok=True)`) antes de escribir. (§6.12) |
+| D-03 | Formato físico del fichero JSON. | ¿Importa el formato (sangría, codificación)? | UTF-8, `indent=2`, `ensure_ascii=False`, serializado con `model_dump(mode="json")`. Los tests solo comparan el contenido parseado. (§6.12) |
+| D-04 | Prioridad de errores en `POST /empleados/{id}/contratos` cuando el cuerpo es inválido **y** el empleado no existe o está de baja. | ¿Qué error prevalece? | El de FastAPI: 422 primero (se valida antes de ejecutar el endpoint), después 404 y por último 409. (§6.7) |
+| D-05 | Dónde viven los almacenes en memoria y cómo se calcula el siguiente id. | ¿Contadores persistidos o calculados? | Listas `storage.empleados` y `storage.contratos`, modificadas en el sitio. El siguiente id se calcula como máximo + 1 en cada alta (equivale a no reutilizar porque no hay borrado físico). No se guardan contadores en el JSON. (§6.1, §7) |
+| D-06 | `requirements.txt` no existe todavía y el README explica la instalación con pip. | ¿Se genera al final? | Sí, lo genera el humano en la entrega con `uv export` (paso 6 de `docs/flujo.md`). El README lo indica. |
+| D-07 | Dependencias y reglas de Ruff. | ¿Falta alguna? | No se echa en falta ninguna: `fastapi[standard]` incluye `email-validator` (para `EmailStr`) y `httpx` va en el grupo `dev`. Opcionalmente, el plugin `pydantic.mypy` daría un tipado más preciso de los modelos, pero no es necesario y no se añade. |
+
+## 11. Trazabilidad con la rúbrica
+
+| Criterio de la rúbrica | Criterios de aceptación |
+|---|---|
+| 1. Modelo Empleado (campos `id`, `nombre`, `email`, `cargo` enum, `activo`; rechaza email inválido y cargo fuera del enum) | CA-01, CA-03 ★, CA-04, CA-05, CA-06, CA-07, CA-08, CA-09, CA-10, CA-24 |
+| 2. Modelo Contrato y relación con Empleado | CA-29 ★, CA-30, CA-31, CA-32, CA-33, CA-34, CA-35, CA-36, CA-37, CA-38, CA-39, CA-40 |
+| 3. Endpoints CRUD de empleados (POST 201, GET lista, GET id con 404, PUT, DELETE) | CA-01 ★, CA-02, CA-11, CA-12, CA-13 ★, CA-14, CA-15, CA-16, CA-17, CA-18, CA-19, CA-20, CA-21, CA-22, CA-23, CA-24, CA-25, CA-26, CA-27, CA-28 |
+| 4. Endpoints de contratos (`POST` y `GET` con `vencidos=true`, contra un empleado real) | CA-29 ★, CA-36, CA-37, CA-40, CA-41, CA-42, CA-43, CA-44, CA-45, CA-46 |
+| 5. Pruebas con pytest (alta correcta, validación rechazada, listado con filtros, registro de contrato) | **CA-01** (alta correcta), **CA-03** (validación rechazada), **CA-13** (listado con filtros), **CA-29** (registro de contrato) |
+| Requisito del enunciado sin criterio propio: persistencia en `empleados.json` | CA-47, CA-48, CA-49, CA-50, CA-51, CA-52 |
+
+★ = una de las 4 pruebas obligatorias del criterio 5.
