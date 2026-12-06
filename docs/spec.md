@@ -229,6 +229,7 @@ Lo que el tester necesita para aislar cada test:
 
   ```python
   from app.routers import contratos as rutas_contratos
+
   monkeypatch.setattr(rutas_contratos, "hoy", lambda: date(2030, 6, 15))
   ```
 - **Exclusión mutua (D30).** `app/storage.py` define `cerrojo = threading.Lock()`. Los routers usan
