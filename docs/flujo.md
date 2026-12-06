@@ -89,6 +89,8 @@ la sección «Decisiones del humano» de `docs/enunciado.md`: si una cambia, se 
 | 28 | Id no numérico en la ruta: 422; número inexistente (incluidos 0 y negativos): 404 |
 | 29 | Todo lo no previsto: comportamiento por defecto de FastAPI y Pydantic v2 |
 
+Las decisiones D30 a D33 se tomaron después de la entrega, tras la revisión independiente (ver sección 6).
+
 ## 4. Paso a paso
 
 Cada fase termina con un commit, para que el historial muestre qué produjo cada agente. Los hace el

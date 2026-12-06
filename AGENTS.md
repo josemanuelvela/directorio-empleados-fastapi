@@ -3,8 +3,7 @@
 API REST que administra el directorio de empleados de una empresa y los contratos laborales de cada
 uno, con datos guardados en `app/db/empleados.json`.
 
-- Entrada: `docs/enunciado.md` (enunciado, rúbrica y «Decisiones del humano» sobre lo que el
-  enunciado no concreta). Ningún agente lo modifica.
+- Entrada: `docs/enunciado.md` (enunciado, rúbrica y «Decisiones del humano»). Ningún agente lo modifica.
 - Prioridad: cumplir los **5 criterios de la rúbrica** antes que cualquier extra.
 - Guía del humano (preparación, prompts de cada fase, decisiones y entrega): `docs/flujo.md`.
 
@@ -13,20 +12,18 @@ uno, con datos guardados en `app/db/empleados.json`.
 - Python **3.13** (la actividad admite 3.13 o 3.14; usamos 3.13 por ser la rama estable de seguridad).
 - FastAPI (`fastapi[standard]`) y Pydantic v2. Tests con pytest y `TestClient`; tipos con mypy;
   lint y formato con **Ruff**, configurado en `pyproject.toml`. Lo que comprueba Ruff no se repite aquí.
-- Entorno y dependencias con **uv**. Las declara el arquitecto en `pyproject.toml`; el humano crea el
+- Entorno con **uv**: el arquitecto declara las dependencias en `pyproject.toml`; el humano crea el
   `.venv` e instala.
 
 ## Entorno
 
-**No actives el entorno ni escribas la ruta del `.venv`**: cada comando que lanzas se ejecuta en una
-shell nueva y la activación se pierde. Ejecuta todo con `uv run --no-sync`, que usa el `.venv` del
-proyecto sin instalar nada.
+**No actives el entorno ni escribas la ruta del `.venv`**: cada comando va en una shell nueva y la
+activación se pierde. Ejecuta todo con `uv run --no-sync`, que usa el `.venv` sin instalar nada.
 
 - ✘ `python`, `pytest`, `ruff` o `pip` a secas: usarían lo instalado en el sistema.
 - ✘ `uv add`, `uv sync`, `uv pip` o `uv run` sin `--no-sync`: instalan paquetes.
-- El arquitecto no ejecuta comandos. Los demás agentes, antes de ejecutar nada, comprueban que existe
-  la carpeta `.venv` (si no, **paran y avisan**: `uv run` sin `.venv` lo crearía vacío) y que
-  `uv run --no-sync python --version` es 3.13.
+- El arquitecto no ejecuta comandos. Los demás, antes de nada, comprueban que existe `.venv` (si no,
+  **paran y avisan**: `uv run` lo crearía vacío) y que `uv run --no-sync python --version` es 3.13.
 
 ## Carpetas
 
@@ -40,6 +37,7 @@ proyecto sin instalar nada.
 | `app/models.py` | Modelos Pydantic `Empleado`, `Contrato` y enums de cargo y tipo | desarrollador |
 | `app/routers/empleados.py`, `app/routers/contratos.py` | Endpoints de `/empleados` y de `/empleados/{id}/contratos` | desarrollador |
 | `tests/` | `conftest.py`, `test_empleados.py`, `test_contratos.py` | tester |
+| `docs/qa/` | Informes del QA, uno por vuelta (`vuelta-N.md`) | sesión principal |
 | `.claude/` | Subagentes (`agents/`) y configuración: permisos y atribución (`settings.json`) | Solo el humano |
 
 ## Persistencia en `app/db/empleados.json`
@@ -60,8 +58,7 @@ proyecto sin instalar nada.
 | Comprobar lint y formato | `uv run --no-sync ruff check .` y `uv run --no-sync ruff format --check .` |
 | Corregir lint y formato (solo en tu carpeta) | `uv run --no-sync ruff check --fix <carpeta>` y `uv run --no-sync ruff format <carpeta>` |
 
-Usa siempre `python -m pytest` (no `pytest` a secas): así la raíz del proyecto entra en el
-`sys.path` y `import app` funciona. Usa `-q` para no llenar el contexto con salidas largas.
+Usa `python -m pytest` (no `pytest` a secas) para que `import app` funcione, y `-q` para salidas cortas.
 
 ## Reglas
 
@@ -111,10 +108,9 @@ Es código de entrega: tiene que quedar limpio, tipado y documentado.
 ## Subagentes y orquestación
 
 Patrón **secuencial** (flujo SDD): cada fase necesita la salida de la anterior (spec → tests → código
-→ revisión), así que no se pueden paralelizar. El orquestador es la sesión principal y **solo lanza
-subagentes cuando el humano lo pide**. Los subagentes no se lanzan entre ellos: cada uno devuelve su
-informe y para. Los commits los hace solo la sesión principal, cuando el humano lo pide o al cerrar
-cada fase de una cadena.
+→ revisión), así que no se paraleliza. La sesión principal orquesta y **solo lanza subagentes cuando
+el humano lo pide**; estos no se lanzan entre ellos: devuelven su informe y paran. Los commits los
+hace solo la sesión principal, cuando el humano lo pide o al cerrar cada fase de una cadena.
 
 | Orden | Subagente | Lee | Produce | No toca |
 |---|---|---|---|---|
