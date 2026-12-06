@@ -170,6 +170,28 @@ Los endpoints 1 a 5 van en `app/routers/empleados.py` y los 6 y 7 en `app/router
       por `RUTA_DATOS` con `os.replace(temporal, RUTA_DATOS)`. Si algo falla antes de la sustitución,
       borra el temporal y relanza la excepción: `RUTA_DATOS` queda con su contenido anterior y en la
       carpeta no quedan temporales. Sin dependencias nuevas (solo biblioteca estándar).
+    - **Reintento ante `PermissionError` (D34).** En Windows, `os.replace` puede fallar con
+      `PermissionError` si otro proceso (antivirus, indexador) tiene el fichero abierto un instante.
+      Por eso `guardar()` hace la sustitución así:
+      - Llama a `os.replace(temporal, RUTA_DATOS)` hasta **5 veces en total**
+        (`INTENTOS_REEMPLAZO = 5`, constante de módulo), siempre con el **mismo** temporal (no lo
+        vuelve a escribir).
+      - Solo reintenta si la excepción es `PermissionError`. Entre un intento fallido y el siguiente
+        llama a `pausa(0.05 * n)`, donde `n` es el número del intento que acaba de fallar (1 a 4):
+        pausas de 0,05, 0,10, 0,15 y 0,20 segundos (como mucho 0,5 s en total). Tras el quinto
+        intento fallido **no** hay pausa.
+      - Si el quinto intento también lanza `PermissionError`, borra el temporal y relanza **esa**
+        excepción (la del último intento). Se aplica N-10: el cambio en memoria no se deshace, la
+        excepción se propaga y la API responde **500**. `RUTA_DATOS` conserva su contenido anterior.
+      - Cualquier otra excepción de `os.replace` (otro `OSError`, como `FileNotFoundError` o un
+        `OSError` genérico) no se reintenta: borra el temporal y se relanza en el primer intento,
+        sin pausa.
+      - `pausa(segundos: float) -> None` es una función pública de `app/storage.py` que solo llama a
+        `time.sleep(segundos)`. `guardar()` la invoca por su nombre de módulo en cada uso (búsqueda
+        global en tiempo de ejecución), de modo que los tests la sustituyen sin esperar (§7).
+      - La pausa ocurre dentro del cerrojo (quien llama a `guardar()` lo tiene): las demás escrituras
+        esperan, como mucho, esos 0,5 s. Las lecturas no se ven afectadas.
+      - Sin dependencias nuevas (solo `os` y `time` de la biblioteca estándar).
 14. **Valores no finitos en la entrada (D31, D32).** Ninguna entrada del cliente puede provocar un
     **500**.
     - `salario_anual` debe ser finito (§3.2): `NaN`, `Infinity`, `-Infinity` o `1e999` dan 422.
@@ -240,6 +262,23 @@ Lo que el tester necesita para aislar cada test:
 - **Guardado atómico (D30).** `app/storage.py` hace `import os` y sustituye el fichero llamando a
   `os.replace(...)`, así que un test puede espiarlo o hacerlo fallar con
   `monkeypatch.setattr(storage.os, "replace", ...)`. Los argumentos pueden ser `str` o `Path`.
+  Para un sustituto que falla unas veces y después funciona, el test guarda antes el original
+  (`original = os.replace`) y lo llama desde el sustituto.
+- **Pausa sustituible del reintento (D34).** `app/storage.py` define la función pública
+  `pausa(segundos: float) -> None` (llama a `time.sleep`), y `guardar()` la llama por su nombre en
+  cada reintento. Los tests la sustituyen por una función que anota los segundos y no espera:
+
+  ```python
+  pausas: list[float] = []
+  monkeypatch.setattr(storage, "pausa", pausas.append)
+  ```
+
+  No se sustituye `time.sleep` (sería global para todo el proceso, también para el `TestClient`).
+  Los tests que no provocan reintentos no necesitan sustituirla. Los valores se comparan con
+  `pytest.approx`.
+- **Respuesta 500 (D34, N-10).** Para ver el código 500 en lugar de la excepción propagada, el test
+  abre el cliente con `with TestClient(app, raise_server_exceptions=False) as client:`. Solo se
+  comprueba el código, no el cuerpo.
 - **Concurrencia.** Los tests de concurrencia lanzan las peticiones desde varios hilos con el mismo
   cliente (`concurrent.futures.ThreadPoolExecutor`), dentro de un único `with TestClient(app)`.
 - **Cuerpos con `NaN` o infinitos (D31, D32).** `httpx` puede negarse a serializar `NaN` con
@@ -449,6 +488,35 @@ sustituyendo `hoy()` (§7), sin depender de la fecha real.
 - **CA-62**. Con `hoy()` fijado a `2030-06-17`: `?vencidos=true` → **200** y A, B y C;
   `?vencidos=false` → **200** y solo D.
 
+### Reintento del guardado ante `PermissionError` (D34)
+
+En CA-63 a CA-67, `storage.pausa` se sustituye por `pausas.append` (§7), de modo que ningún test
+espera de verdad, y `storage.os.replace` por un sustituto que anota cada llamada (origen y
+destino). «Fichero previo» significa: se hace antes un `POST /empleados` válido con el
+`os.replace` original (el fichero queda con 1 empleado) y se guarda su contenido en bytes. Al final
+de cada criterio, la carpeta de `RUTA_DATOS` contiene solo `empleados.json`.
+
+- **CA-63**. Fallo transitorio: el sustituto lanza `PermissionError` en las 2 primeras llamadas y en
+  la tercera llama al `os.replace` original. `POST /empleados` válido → **201**. El sustituto se ha
+  llamado **3** veces, todas con el mismo origen (distinto de `RUTA_DATOS` y en su misma carpeta) y
+  con destino `RUTA_DATOS`; `pausas` == `[0.05, 0.10]` (con `pytest.approx`); el fichero contiene
+  `{"empleados": [<el empleado devuelto>], "contratos": []}`.
+- **CA-64**. Éxito en el último intento: el sustituto lanza `PermissionError` en las 4 primeras
+  llamadas y en la quinta llama al original. `POST /empleados` válido → **201**; el sustituto se ha
+  llamado **5** veces; `pausas` == `[0.05, 0.10, 0.15, 0.20]` (con `pytest.approx`, estrictamente
+  creciente); el fichero contiene el empleado devuelto.
+- **CA-65**. Fallo persistente: con un fichero previo, el sustituto lanza siempre `PermissionError`.
+  Un segundo `POST /empleados` válido → el `TestClient` (por defecto) propaga `PermissionError`; el
+  sustituto se ha llamado **5** veces; `pausas` == `[0.05, 0.10, 0.15, 0.20]` (4 pausas, ninguna tras
+  el último intento); el contenido de `RUTA_DATOS` es byte a byte el previo.
+- **CA-66**. Respuesta 500: igual que CA-65 pero con el cliente abierto con
+  `raise_server_exceptions=False` (§7) → el segundo `POST /empleados` responde **500**; el sustituto
+  se ha llamado **5** veces y el contenido de `RUTA_DATOS` es byte a byte el previo.
+- **CA-67**. Otro `OSError` no se reintenta: con un fichero previo, el sustituto lanza siempre
+  `OSError("disco lleno")` (no `PermissionError`). Un segundo `POST /empleados` válido → el
+  `TestClient` propaga `OSError`; el sustituto se ha llamado **1** sola vez; `pausas` == `[]`; el
+  contenido de `RUTA_DATOS` es byte a byte el previo.
+
 ## 9. Fuera de alcance
 
 No se implementa ahora, aunque parezca útil:
@@ -508,6 +576,7 @@ Todas están aplicadas en esta spec.
 | 31 | ¿Números no finitos? | `salario_anual` finito: `NaN`, `Infinity`, `-Infinity` y desbordes como `1e999` dan 422. | §3.2, §6.14, CA-58, CA-60 |
 | 32 | ¿Errores 500 por la entrada? | Ninguna entrada del cliente provoca 500: `NaN` o infinito en cualquier campo del cuerpo da 422 con el formato habitual de `detail` (manejador de `RequestValidationError` que pasa los no finitos a texto). | §5, §6.14, §7, CA-58, CA-59 |
 | 33 | ¿Test de la frontera de «vencido»? | Tests que fijan el día de hoy sin depender de la fecha real: termina hoy = no vencido; terminó ayer = vencido. Punto sustituible: la función `hoy()` de `app/routers/contratos.py`. | §6.8, §6.15, §7, CA-61, CA-62 |
+| 34 | ¿Fallo transitorio al sustituir el fichero en Windows? | Si `os.replace` lanza `PermissionError`, `guardar()` reintenta la sustitución hasta 5 veces en total, con pausas breves y crecientes (0,05 × n s, mediante la función sustituible `storage.pausa`). Si sigue fallando, se aplica N-10: se borra el temporal, la excepción se propaga y la API responde 500. Cualquier otro `OSError` se propaga sin reintentar. Sin dependencias nuevas. | §6.13, §7, N-10, CA-63 a CA-67 |
 
 ### 10.2. Dudas nuevas del arquitecto (resueltas por el humano tras revisar la spec)
 
@@ -533,11 +602,24 @@ contenido (en N-14 añade una comprobación a la decisión).
 |---|---|---|---|---|
 | N-08 | D32 pide «el formato habitual de `detail`», pero un `NaN` en `input` no es JSON estándar. | ¿Cómo se representan los valores no finitos dentro de los errores 422? | Como texto: `"NaN"`, `"Infinity"`, `"-Infinity"`, sustituidos de forma recursiva en todo el error; el resto del error, igual que FastAPI. (§6.14, CA-58, CA-59) | Resuelta. Decisión del humano: se confirma la suposición. |
 | N-09 | D30 no dice cómo se implementa la exclusión mutua ni si las lecturas la usan. | ¿Qué cerrojo, dónde, y lo usan los `GET`? | `storage.cerrojo = threading.Lock()`; lo adquieren solo las 4 escrituras, incluida la búsqueda del empleado; `guardar()` no lo adquiere; los `GET` no lo usan. Solo protege un proceso; varios procesos quedan fuera de alcance. (§6.13, §9) | Resuelta. Decisión del humano: se confirma la suposición. |
-| N-10 | Si `guardar()` falla (por ejemplo, disco lleno), el cambio ya está hecho en memoria. | ¿Se deshace el cambio en memoria? ¿Qué responde la API? | No se deshace; la excepción se propaga y FastAPI responde 500. No es una entrada del cliente, así que no contradice la D32. Deshacerlo queda fuera de alcance. (§9, CA-57) | Resuelta. Decisión del humano: se confirma la suposición. |
+| N-10 | Si `guardar()` falla (por ejemplo, disco lleno), el cambio ya está hecho en memoria. | ¿Se deshace el cambio en memoria? ¿Qué responde la API? | No se deshace; la excepción se propaga y FastAPI responde 500. No es una entrada del cliente, así que no contradice la D32. Deshacerlo queda fuera de alcance. (§9, CA-57) | Resuelta. Decisión del humano: se confirma la suposición. Con la D34, si el fallo es `PermissionError` en `os.replace`, se reintenta antes hasta 5 veces en total, y N-10 se aplica solo si fallan todos los intentos (§6.13, CA-65, CA-66). |
 | N-11 | D33 deja al arquitecto el punto que sustituyen los tests. | ¿Qué se sustituye para fijar el día? | La función pública `hoy() -> date` de `app/routers/contratos.py`, a la que el endpoint llama en cada petición. Sin dependencias nuevas (no se usa `freezegun`). (§6.15, §7) | Resuelta. Decisión del humano: se confirma la suposición. |
 | N-12 | Nombre y limpieza del fichero temporal del guardado atómico. | ¿Nombre fijo o único? ¿Se borra si falla? | Nombre libre en la misma carpeta, distinto de `RUTA_DATOS`; si algo falla antes de `os.replace`, se borra y se relanza la excepción. (§6.13, CA-56, CA-57) | Resuelta. Decisión del humano: se confirma la suposición. |
 | N-13 | Los tests de concurrencia con hilos (CA-53, CA-54) pueden pasar por casualidad aunque no haya cerrojo: no son deterministas. | ¿Basta con ellos? | Se complementan con CA-55, que comprueba de forma determinista que cada `guardar()` se ejecuta con el cerrojo adquirido. Se supone que `TestClient` admite peticiones simultáneas desde varios hilos. | Resuelta. Decisión del humano: se confirma la suposición. Además, se acepta que CA-53 y CA-54 puedan pasar por azar antes de la corrección (T-14), porque CA-55 cubre el cerrojo de forma determinista. |
 | N-14 | D31 cita `1e999`; un entero JSON enorme (por ejemplo, `1` seguido de 400 ceros) en `salario_anual` también desborda un `float`. | ¿Necesita un CA propio? | No: lo cubre la regla general de §6.14 (422, nunca 500); no se añade CA. | Resuelta. Decisión del humano: se confirma la suposición. Se ha comprobado que un entero que no cabe en un float ya da 422 (error float_type de Pydantic) con respuesta JSON válida, por lo que no necesita CA propio. |
+
+### 10.4. Dudas nuevas de la ronda D34 (abiertas, pendientes de revisión humana)
+
+Mientras el humano no diga otra cosa, se aplica la suposición (la opción más simple).
+
+| ID | Duda | Pregunta al humano | Suposición | Estado |
+|---|---|---|---|---|
+| N-15 | D34 dice «pausa breve y creciente», sin valores. | ¿Qué pausas exactas? | Lineales: `0.05 * n` s tras el intento fallido `n` (0,05; 0,10; 0,15; 0,20), 0,5 s como máximo en total; sin pausa tras el último intento. Fijas, para que los CA sean deterministas. (§6.13, CA-63 a CA-65) | Abierta |
+| N-16 | D34 deja abierto cómo evitar que los tests esperen. | ¿Qué punto se sustituye? | La función pública `storage.pausa(segundos)`, llamada por su nombre en cada reintento; no `time.sleep`, que es global para todo el proceso. (§7) | Abierta |
+| N-17 | ¿Se reintenta con el mismo temporal o se reescribe uno nuevo? | ¿Reutilizar el temporal? | El mismo temporal en todos los intentos (ya está escrito y cerrado); se borra solo si se renuncia. (§6.13, CA-63) | Abierta |
+| N-18 | Las pausas se hacen con el cerrojo adquirido. | ¿Es aceptable que las demás escrituras esperen hasta 0,5 s? | Sí: soltar el cerrojo durante la pausa permitiría que otra escritura guardase entre medias y complicaría el diseño. Las lecturas no esperan. (§6.13) | Abierta |
+| N-19 | D34 nace en Windows, pero `PermissionError` existe en cualquier sistema. | ¿El reintento depende del sistema operativo? | No: se reintenta ante `PermissionError` en cualquier sistema (es lo más simple y los tests no dependen de la plataforma). (§6.13) | Abierta |
+| N-20 | Excepción relanzada tras 5 fallos y cuerpo del 500. | ¿Qué excepción se propaga y qué cuerpo tiene el 500? | Se relanza la `PermissionError` del último intento. El cuerpo del 500 es el por defecto de FastAPI/Starlette; los tests solo comprueban el código. (§6.13, §7, CA-65, CA-66) | Abierta |
 
 ## 11. Trazabilidad con la rúbrica
 
@@ -548,6 +630,6 @@ contenido (en N-14 añade una comprobación a la decisión).
 | 3. Endpoints CRUD de empleados (POST 201, GET lista, GET id con 404, PUT, DELETE) | CA-01 ★, CA-02, CA-11, CA-12, CA-13 ★, CA-14, CA-15, CA-16, CA-17, CA-18, CA-19, CA-20, CA-21, CA-22, CA-23, CA-24, CA-25, CA-26, CA-27, CA-28, CA-53 |
 | 4. Endpoints de contratos (`POST` y `GET` con `vencidos=true`, contra un empleado real) | CA-29 ★, CA-36, CA-37, CA-40, CA-41, CA-42, CA-43, CA-44, CA-45, CA-46, CA-54, CA-61, CA-62 |
 | 5. Pruebas con pytest (alta correcta, validación rechazada, listado con filtros, registro de contrato) | **CA-01** (alta correcta), **CA-03** (validación rechazada), **CA-13** (listado con filtros), **CA-29** (registro de contrato) |
-| Requisito del enunciado sin criterio propio: persistencia en `empleados.json` (con D30 y D31) | CA-47, CA-48, CA-49, CA-50, CA-51, CA-52, CA-53, CA-54, CA-55, CA-56, CA-57, CA-60 |
+| Requisito del enunciado sin criterio propio: persistencia en `empleados.json` (con D30, D31 y D34) | CA-47, CA-48, CA-49, CA-50, CA-51, CA-52, CA-53, CA-54, CA-55, CA-56, CA-57, CA-60, CA-63, CA-64, CA-65, CA-66, CA-67 |
 
 ★ = una de las 4 pruebas obligatorias del criterio 5.

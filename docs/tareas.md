@@ -152,3 +152,24 @@ D30 a D33 (la D30 sustituye a la D27) sobre el código existente.
   `uv run --no-sync python -m mypy app`, `uv run --no-sync ruff check .` y
   `uv run --no-sync ruff format --check .` no dan errores, `pyproject.toml` no ha cambiado (sin
   dependencias nuevas) y los tests no han creado `app/db/empleados.json` ni temporales en `app/db/`.
+
+---
+
+## Ronda de cambios D34
+
+Las tareas T-01 a T-16 ya están implementadas y no se modifican. Esta tarea aplica la decisión D34
+sobre el código existente.
+
+## T-17. Reintento de `os.replace` ante `PermissionError` (D34)
+
+- **Qué**: añadir a `app/storage.py` la constante `INTENTOS_REEMPLAZO = 5` y la función pública
+  `pausa(segundos: float) -> None` (llama a `time.sleep`), y cambiar `guardar()` para que reintente
+  `os.replace` con el mismo temporal solo ante `PermissionError`, hasta 5 intentos en total, llamando
+  a `pausa(0.05 * n)` entre intentos; si fallan todos, o ante cualquier otro error, borra el temporal
+  y relanza la excepción (§6.13, §7).
+- **Ficheros**: `app/storage.py`.
+- **Criterios**: CA-63, CA-64, CA-65, CA-66, CA-67; CA-56 y CA-57 siguen en verde.
+- **Hecho cuando**: los tests de CA-63 a CA-67 pasan, `uv run --no-sync python -m pytest -q` está
+  al 100 % en verde, `uv run --no-sync python -m mypy app`, `uv run --no-sync ruff check .` y
+  `uv run --no-sync ruff format --check .` no dan errores, `pyproject.toml` no ha cambiado y los
+  tests no dejan temporales en `app/db/` ni crean `app/db/empleados.json`.
