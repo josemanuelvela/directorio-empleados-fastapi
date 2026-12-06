@@ -27,13 +27,18 @@ app.include_router(contratos.router)
 
 
 def sustituir_no_finitos(valor: Any) -> Any:
-    """Sustituye de forma recursiva cada float no finito por su texto."""
+    """Pasa a texto los float no finitos y las cadenas no codificables en UTF-8."""
     if isinstance(valor, float) and not math.isfinite(valor):
         if math.isnan(valor):
             return "NaN"
         return "Infinity" if valor > 0 else "-Infinity"
+    if isinstance(valor, str):
+        return valor.encode("utf-8", "backslashreplace").decode("utf-8")
     if isinstance(valor, dict):
-        return {clave: sustituir_no_finitos(v) for clave, v in valor.items()}
+        return {
+            sustituir_no_finitos(clave): sustituir_no_finitos(v)
+            for clave, v in valor.items()
+        }
     if isinstance(valor, list | tuple):
         return [sustituir_no_finitos(v) for v in valor]
     return valor
