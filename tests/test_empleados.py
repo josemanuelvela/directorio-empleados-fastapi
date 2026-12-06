@@ -623,3 +623,133 @@ def test_fichero_con_salario_no_finito_es_corrupto(
         with TestClient(app):
             pass
     assert ruta_datos.read_text(encoding="utf-8") == contenido
+
+
+# ---------- Ronda 3: reintento del guardado ante PermissionError (D34) ----------
+
+EMPLEADO_NUEVO = {"nombre": "Luis", "email": "luis@empresa.com", "cargo": "soporte"}
+
+
+def sustituir_pausa_y_replace(
+    monkeypatch: pytest.MonkeyPatch,
+    fallos: int | None,
+    error: OSError,
+) -> tuple[list[tuple[Path, Path]], list[float]]:
+    """Sustituye storage.pausa y storage.os.replace; devuelve (llamadas, pausas).
+
+    El sustituto de os.replace lanza `error` en las `fallos` primeras llamadas
+    (siempre si `fallos` es None) y después llama al os.replace original.
+    """
+    assert hasattr(storage, "pausa")
+    assert hasattr(storage, "os")
+    original = storage.os.replace
+    llamadas: list[tuple[Path, Path]] = []
+    pausas: list[float] = []
+
+    def sustituto(origen: Any, destino: Any) -> None:
+        llamadas.append((Path(origen), Path(destino)))
+        if fallos is None or len(llamadas) <= fallos:
+            raise error
+        original(origen, destino)
+
+    monkeypatch.setattr(storage, "pausa", pausas.append)
+    monkeypatch.setattr(storage.os, "replace", sustituto)
+    return llamadas, pausas
+
+
+def comprobar_solo_fichero_de_datos(ruta_datos: Path) -> None:
+    """Comprueba que la carpeta de datos solo contiene empleados.json."""
+    assert [p.name for p in ruta_datos.parent.iterdir()] == ["empleados.json"]
+
+
+def test_reintento_fallo_transitorio(
+    client: TestClient, ruta_datos: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # CA-63
+    llamadas, pausas = sustituir_pausa_y_replace(
+        monkeypatch, 2, PermissionError("bloqueado")
+    )
+    respuesta = client.post("/empleados", json=EMPLEADO_NUEVO)
+    assert respuesta.status_code == 201
+    assert len(llamadas) == 3
+    assert len({origen for origen, _ in llamadas}) == 1
+    origen, _ = llamadas[0]
+    assert origen != ruta_datos
+    assert origen.parent == ruta_datos.parent
+    assert all(destino == ruta_datos for _, destino in llamadas)
+    assert pausas == pytest.approx([0.05, 0.10])
+    assert leer_fichero_valido() == {
+        "empleados": [respuesta.json()],
+        "contratos": [],
+    }
+    comprobar_solo_fichero_de_datos(ruta_datos)
+
+
+def test_reintento_exito_en_el_ultimo_intento(
+    client: TestClient, ruta_datos: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # CA-64
+    llamadas, pausas = sustituir_pausa_y_replace(
+        monkeypatch, 4, PermissionError("bloqueado")
+    )
+    respuesta = client.post("/empleados", json=EMPLEADO_NUEVO)
+    assert respuesta.status_code == 201
+    assert len(llamadas) == 5
+    assert pausas == pytest.approx([0.05, 0.10, 0.15, 0.20])
+    assert pausas == sorted(set(pausas))
+    assert leer_fichero_valido()["empleados"] == [respuesta.json()]
+    comprobar_solo_fichero_de_datos(ruta_datos)
+
+
+def test_reintento_fallo_persistente_propaga_permission_error(
+    client: TestClient, ruta_datos: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # CA-65
+    crear_empleado(client)
+    antes = ruta_datos.read_bytes()
+    llamadas, pausas = sustituir_pausa_y_replace(
+        monkeypatch, None, PermissionError("bloqueado")
+    )
+    with pytest.raises(PermissionError):
+        client.post("/empleados", json=EMPLEADO_NUEVO)
+    assert len(llamadas) == 5
+    assert pausas == pytest.approx([0.05, 0.10, 0.15, 0.20])
+    assert ruta_datos.read_bytes() == antes
+    comprobar_solo_fichero_de_datos(ruta_datos)
+
+
+def test_reintento_fallo_persistente_responde_500(
+    client_sin_excepciones: TestClient,
+    ruta_datos: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # CA-66
+    crear_empleado(client_sin_excepciones)
+    antes = ruta_datos.read_bytes()
+    llamadas, pausas = sustituir_pausa_y_replace(
+        monkeypatch, None, PermissionError("bloqueado")
+    )
+    respuesta = client_sin_excepciones.post("/empleados", json=EMPLEADO_NUEVO)
+    assert respuesta.status_code == 500
+    assert len(llamadas) == 5
+    assert pausas == pytest.approx([0.05, 0.10, 0.15, 0.20])
+    assert ruta_datos.read_bytes() == antes
+    comprobar_solo_fichero_de_datos(ruta_datos)
+
+
+def test_otro_oserror_no_se_reintenta(
+    client: TestClient, ruta_datos: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # CA-67
+    crear_empleado(client)
+    antes = ruta_datos.read_bytes()
+    llamadas, pausas = sustituir_pausa_y_replace(
+        monkeypatch, None, OSError("disco lleno")
+    )
+    with pytest.raises(OSError) as info:
+        client.post("/empleados", json=EMPLEADO_NUEVO)
+    assert not isinstance(info.value, PermissionError)
+    assert len(llamadas) == 1
+    assert pausas == []
+    assert ruta_datos.read_bytes() == antes
+    comprobar_solo_fichero_de_datos(ruta_datos)
