@@ -173,3 +173,25 @@ sobre el código existente.
   al 100 % en verde, `uv run --no-sync python -m mypy app`, `uv run --no-sync ruff check .` y
   `uv run --no-sync ruff format --check .` no dan errores, `pyproject.toml` no ha cambiado y los
   tests no dejan temporales en `app/db/` ni crean `app/db/empleados.json`.
+
+---
+
+## Ronda de cambios D35
+
+Las tareas T-01 a T-17 ya están implementadas y no se modifican. Esta tarea aplica la decisión D35
+sobre el código existente.
+
+## T-18. Sustitutos Unicode sueltos en la entrada: 422 sin guardar nada (D35)
+
+- **Qué**: hacer que `nombre` y `email` de `EmpleadoCrear` rechacen (422, `loc` en su campo) las
+  cadenas que no se pueden codificar en UTF-8, si Pydantic o `EmailStr` no lo hacen ya, y ampliar
+  la sustitución recursiva del manejador de `RequestValidationError` para que, además de los
+  `float` no finitos, convierta cada `str` no codificable en UTF-8 (valores y claves de
+  diccionarios, listas y tuplas) con `encode("utf-8", "backslashreplace").decode("utf-8")`
+  (§3.1, §6.14).
+- **Ficheros**: `app/models.py`, `app/main.py`.
+- **Criterios**: CA-68, CA-69, CA-70, CA-71, CA-72, CA-73; CA-58 y CA-59 siguen en verde.
+- **Hecho cuando**: los tests de CA-68 a CA-73 pasan, `uv run --no-sync python -m pytest -q` está
+  al 100 % en verde, `uv run --no-sync python -m mypy app`, `uv run --no-sync ruff check .` y
+  `uv run --no-sync ruff format --check .` no dan errores, `pyproject.toml` no ha cambiado y los
+  tests no crean `app/db/empleados.json`.

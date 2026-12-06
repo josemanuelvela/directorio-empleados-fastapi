@@ -29,8 +29,8 @@ fechas usan formato ISO `AAAA-MM-DD`.
 
 | Campo | Tipo | Obligatorio | Por defecto | Reglas de validación |
 |---|---|---|---|---|
-| `nombre` | `str` | Sí | — | Se recortan los espacios de los extremos. Después de recortar: longitud mínima 1 y máxima 100. Si no, 422. |
-| `email` | `EmailStr` | Sí | — | Email válido según `EmailStr`; si no, 422. Se acepta la normalización de `EmailStr` (dominio en minúsculas). No es único. |
+| `nombre` | `str` | Sí | — | Se recortan los espacios de los extremos. Después de recortar: longitud mínima 1 y máxima 100. Debe poder codificarse en UTF-8 (sin sustitutos Unicode sueltos, D35, §6.14). Si no, 422. |
+| `email` | `EmailStr` | Sí | — | Email válido según `EmailStr` y codificable en UTF-8 (sin sustitutos sueltos, D35); si no, 422. Se acepta la normalización de `EmailStr` (dominio en minúsculas). No es único. |
 | `cargo` | `Cargo` (enum) | Sí | — | Uno de los valores exactos del enum `Cargo`; cualquier otro (incluidas variantes con mayúsculas) da 422. |
 
 **Salida: `Empleado`**
@@ -98,9 +98,9 @@ Son exactamente estos siete. El `{id}` de la ruta es el `id` del empleado y se d
 Formato de los errores:
 
 - **404** y **409**: `{"detail": "<mensaje exacto>"}`, lanzados con `HTTPException`.
-- **422**: el cuerpo por defecto de FastAPI (`{"detail": [...]}`), con la única adaptación de §6.14
-  para los valores no finitos (D32). Los tests comprueban el código y, solo en CA-58 y CA-59, la
-  forma de `detail`.
+- **422**: el cuerpo por defecto de FastAPI (`{"detail": [...]}`), con las únicas adaptaciones de
+  §6.14 para los valores no finitos (D32) y las cadenas no codificables en UTF-8 (D35). Los tests
+  comprueban el código y, solo en CA-58, CA-59 y CA-68 a CA-73, la forma de `detail`.
 
 Los listados devuelven una **lista JSON directa** (`[...]`), sin envoltorio ni paginación.
 
@@ -192,8 +192,8 @@ Los endpoints 1 a 5 van en `app/routers/empleados.py` y los 6 y 7 en `app/router
       - La pausa ocurre dentro del cerrojo (quien llama a `guardar()` lo tiene): las demás escrituras
         esperan, como mucho, esos 0,5 s. Las lecturas no se ven afectadas.
       - Sin dependencias nuevas (solo `os` y `time` de la biblioteca estándar).
-14. **Valores no finitos en la entrada (D31, D32).** Ninguna entrada del cliente puede provocar un
-    **500**.
+14. **Valores no finitos y cadenas no representables en la entrada (D31, D32, D35).** Ninguna
+    entrada del cliente puede provocar un **500**.
     - `salario_anual` debe ser finito (§3.2): `NaN`, `Infinity`, `-Infinity` o `1e999` dan 422.
     - Un `NaN` o un infinito en **cualquier** campo del cuerpo (también en campos de texto, enum o
       fecha, y también cuando el error es por otro motivo, como un campo que falta) da **422**.
@@ -204,6 +204,29 @@ Los endpoints 1 a 5 van en `app/routers/empleados.py` y los 6 y 7 en `app/router
       diccionarios y listas de `input`), cada `float` no finito por su texto: `NaN` → `"NaN"`,
       infinito positivo → `"Infinity"`, infinito negativo → `"-Infinity"`. El resto del contenido no
       cambia. La respuesta es JSON estándar.
+    - **Sustitutos Unicode sueltos (D35).** El JSON admite el escape `\ud800` (un sustituto, o
+      *surrogate*, sin pareja), que Python convierte en una cadena que **no se puede codificar en
+      UTF-8**. Un sustituto suelto en **cualquier** campo de texto del cuerpo (`nombre`, `email`,
+      `cargo`, `tipo`, también fechas o claves del objeto) da **422** con el formato habitual de
+      `detail`, nunca 500, y **no se guarda nada**: ni cambia la memoria ni se escribe el fichero.
+      - `nombre` y `email` rechazan las cadenas no codificables en UTF-8 en la propia validación del
+        modelo `EmpleadoCrear` (§3.1), con un error cuyo `loc` es `["body", "nombre"]` o
+        `["body", "email"]`. Si Pydantic o `EmailStr` ya las rechazan por sí mismos, basta con eso;
+        si no, el modelo añade una validación (por ejemplo, un `field_validator` que intenta
+        `valor.encode("utf-8")` y, si lanza `UnicodeEncodeError`, lanza `ValueError` con el mensaje
+        `"El texto contiene caracteres no representables en UTF-8"`). El tipo y el mensaje del error
+        no se fijan; sí el código y el `loc`. Así el valor nunca llega a la memoria ni al fichero.
+      - `cargo`, `tipo` y las fechas ya los rechaza su propia validación (enum o fecha).
+      - Un **par** de sustitutos válido (por ejemplo, `😀`) no es un sustituto suelto: el
+        JSON lo convierte en un carácter normal (😀) y se acepta.
+      - El mismo manejador de `RequestValidationError` sustituye además, de forma recursiva en
+        cualquier parte de los errores (`input`, `msg`, `ctx`, elementos de listas y también
+        **claves** de diccionarios), cada `str` que no se pueda codificar en UTF-8 por
+        `valor.encode("utf-8", "backslashreplace").decode("utf-8")`: cada sustituto suelto pasa a
+        ser el texto de 6 caracteres `\ud800` (barra invertida, `u` y los 4 dígitos hexadecimales en
+        minúsculas), y el resto de la cadena no cambia. Las cadenas que sí se codifican no cambian.
+        Por ejemplo, el `input` `"Ana\ud800"` se devuelve en el JSON como `"Ana\\ud800"`.
+      - Sin dependencias nuevas.
 15. **Día de hoy sustituible (D33).** `app/routers/contratos.py` define la función pública
     `hoy() -> date`, que devuelve `date.today()`. `GET /empleados/{id}/contratos` obtiene el día de
     hoy llamando a `hoy()` en cada petición (nunca `date.today()` directamente ni un valor calculado
@@ -286,6 +309,32 @@ Lo que el tester necesita para aislar cada test:
   `client.post(url, content='{"salario_anual": NaN, ...}', headers={"Content-Type": "application/json"})`.
   Para comprobar que la respuesta es JSON estándar, la parsean con
   `json.loads(respuesta.text, parse_constant=...)`, donde `parse_constant` lanza una excepción.
+- **Cuerpos con sustitutos Unicode sueltos (D35).** El cuerpo se envía como **bytes** JSON que
+  contienen el escape literal `\ud800` (seis caracteres ASCII: barra invertida, `u`, `d`, `8`, `0`,
+  `0`), nunca con `json=`:
+
+  ```python
+  cuerpo = rb'{"nombre": "Ana", "email": "ana@empresa.com", "cargo": "\ud800"}'
+  respuesta = client.post(
+      "/empleados", content=cuerpo, headers={"Content-Type": "application/json"}
+  )
+  ```
+
+  Alternativa equivalente: `json.dumps({"cargo": "\ud800", ...}).encode("ascii")` (con
+  `ensure_ascii=True`, el valor por defecto, `json.dumps` escribe el sustituto como `\ud800`).
+  - Estos tests abren el cliente con `with TestClient(app, raise_server_exceptions=False) as client:`,
+    para que, antes de la corrección, el fallo sea una aserción sobre el código (500 en lugar de
+    422) y no una excepción propagada.
+  - «Respuesta JSON estándar» significa: `datos = json.loads(respuesta.content.decode("utf-8"),
+    parse_constant=...)` no falla (con `parse_constant` que lanza una excepción), `datos["detail"]`
+    es una lista no vacía cuyos elementos tienen `type`, `loc`, `msg` e `input`, y **todas** las
+    cadenas de `datos` (valores y claves, recorridas de forma recursiva) se pueden codificar en
+    UTF-8 con `.encode("utf-8")`. Esta última comprobación detecta una respuesta que reenvíe el
+    escape `\ud800` como JSON, que al parsearse volvería a ser un sustituto suelto.
+  - En Python, el `input` esperado se escribe con cadena *raw*: `r"\ud800"` (6 caracteres) o
+    `r"Ana\ud800"`.
+  - «No se guarda nada» se comprueba por HTTP (`GET`) y en el fichero: si `RUTA_DATOS` no existía,
+    sigue sin existir; si existía, su contenido es byte a byte el anterior.
 
 ## 8. Criterios de aceptación
 
@@ -517,6 +566,54 @@ de cada criterio, la carpeta de `RUTA_DATOS` contiene solo `empleados.json`.
   `TestClient` propaga `OSError`; el sustituto se ha llamado **1** sola vez; `pausas` == `[]`; el
   contenido de `RUTA_DATOS` es byte a byte el previo.
 
+### Sustitutos Unicode sueltos en la entrada (D35)
+
+En CA-68 a CA-73, los cuerpos se envían como bytes JSON con el escape literal `\ud800` y el cliente
+se abre con `raise_server_exceptions=False` (§7). «Respuesta JSON estándar» y «no se guarda nada»
+tienen el significado de §7. Abajo, `\ud800` dentro de un cuerpo es el escape JSON de 6
+caracteres, y el `input` esperado `"\ud800"` es también ese texto de 6 caracteres (en Python,
+`r"\ud800"`). «Fichero previo» significa: se hace antes `POST /empleados` con un empleado válido
+(y, si se indica, otras operaciones válidas) y se guarda el contenido de `RUTA_DATOS` en bytes.
+
+- **CA-68** (nombre en el alta). Sin datos previos, dos peticiones `POST /empleados`:
+  `{"nombre": "\ud800", "email": "ana@empresa.com", "cargo": "analista"}` y
+  `{"nombre": "Ana\ud800", "email": "ana@empresa.com", "cargo": "analista"}` → **422** cada una,
+  con respuesta JSON estándar y un error con `loc` `["body", "nombre"]` cuyo `input` es `"\ud800"`
+  y `"Ana\ud800"` (texto), respectivamente. Después, `GET /empleados` → **200** y `[]`, y
+  `RUTA_DATOS` no existe. Control: `POST /empleados` con
+  `{"nombre": "Ana 😀", "email": "ana@empresa.com", "cargo": "analista"}` (par de
+  sustitutos válido) → **201** con `nombre` = `"Ana 😀"`.
+- **CA-69** (email en el alta). Sin datos previos, `POST /empleados` con
+  `{"nombre": "Ana", "email": "ana\ud800@empresa.com", "cargo": "analista"}` → **422**, con
+  respuesta JSON estándar y un error con `loc` `["body", "email"]` cuyo `input` es
+  `"ana\ud800@empresa.com"` (texto). Después, `GET /empleados` → `[]` y `RUTA_DATOS` no existe.
+- **CA-70** (cargo en el alta). Sin datos previos, `POST /empleados` con
+  `{"nombre": "Ana", "email": "ana@empresa.com", "cargo": "\ud800"}` → **422**, con respuesta JSON
+  estándar y un error con `loc` `["body", "cargo"]` cuyo `input` es `"\ud800"` (texto). Después,
+  `GET /empleados` → `[]` y `RUTA_DATOS` no existe.
+- **CA-71** (PUT). Con un fichero previo (empleado 1 activo), dos peticiones `PUT /empleados/1`:
+  `{"nombre": "Ana María", "email": "ana.maria@empresa.com", "cargo": "\ud800"}` (error con `loc`
+  `["body", "cargo"]` e `input` `"\ud800"`) y
+  `{"nombre": "\ud800", "email": "ana.maria@empresa.com", "cargo": "manager"}` (error con `loc`
+  `["body", "nombre"]` e `input` `"\ud800"`) → **422** cada una, con respuesta JSON estándar.
+  Después, `GET /empleados/1` → **200** con los datos originales del alta, y el contenido de
+  `RUTA_DATOS` es byte a byte el previo.
+- **CA-72** (tipo en el alta de un contrato). Con un fichero previo (empleado 1 activo, sin
+  contratos), `POST /empleados/1/contratos` con un contrato válido salvo `"tipo": "\ud800"` →
+  **422**, con respuesta JSON estándar y un error con `loc` `["body", "tipo"]` cuyo `input` es
+  `"\ud800"` (texto). Después, `GET /empleados/1/contratos` → **200** y `[]`, y el contenido de
+  `RUTA_DATOS` es byte a byte el previo.
+- **CA-73** (otras cadenas de los errores). Con un fichero previo (empleado 1 activo, sin
+  contratos), cada una de estas peticiones → **422** con respuesta JSON estándar, y después el
+  contenido de `RUTA_DATOS` es byte a byte el previo y `GET /empleados` devuelve solo el empleado 1:
+  - `POST /empleados/1/contratos` con un contrato válido salvo `"fecha_inicio": "\ud800"` (error
+    con `loc` `["body", "fecha_inicio"]` e `input` `"\ud800"`); después,
+    `GET /empleados/1/contratos` → `[]`;
+  - `POST /empleados` con `{"\ud800": "x", "nombre": "Ana"}` (faltan `email` y `cargo`): el error
+    con `loc` `["body", "email"]` tiene como `input` el objeto `{"\ud800": "x", "nombre": "Ana"}`,
+    cuya primera clave es el texto de 6 caracteres `\ud800` (comprueba la sustitución en las
+    claves).
+
 ## 9. Fuera de alcance
 
 No se implementa ahora, aunque parezca útil:
@@ -577,6 +674,7 @@ Todas están aplicadas en esta spec.
 | 32 | ¿Errores 500 por la entrada? | Ninguna entrada del cliente provoca 500: `NaN` o infinito en cualquier campo del cuerpo da 422 con el formato habitual de `detail` (manejador de `RequestValidationError` que pasa los no finitos a texto). | §5, §6.14, §7, CA-58, CA-59 |
 | 33 | ¿Test de la frontera de «vencido»? | Tests que fijan el día de hoy sin depender de la fecha real: termina hoy = no vencido; terminó ayer = vencido. Punto sustituible: la función `hoy()` de `app/routers/contratos.py`. | §6.8, §6.15, §7, CA-61, CA-62 |
 | 34 | ¿Fallo transitorio al sustituir el fichero en Windows? | Si `os.replace` lanza `PermissionError`, `guardar()` reintenta la sustitución hasta 5 veces en total, con pausas breves y crecientes (0,05 × n s, mediante la función sustituible `storage.pausa`). Si sigue fallando, se aplica N-10: se borra el temporal, la excepción se propaga y la API responde 500. Cualquier otro `OSError` se propaga sin reintentar. Sin dependencias nuevas. | §6.13, §7, N-10, CA-63 a CA-67 |
+| 35 | ¿Cadenas no representables en UTF-8? | Un sustituto Unicode suelto en cualquier campo de texto del cuerpo (`\ud800` en `nombre`, `email`, `cargo` o `tipo`) da 422 con el formato habitual de `detail`, nunca 500, y no se guarda nada. El manejador del 422 convierte a texto representable cualquier cadena de los errores no codificable en UTF-8, igual que con los `NaN` e infinitos (D32). Sin dependencias nuevas. | §3.1, §5, §6.14, §7, CA-68 a CA-73 |
 
 ### 10.2. Dudas nuevas del arquitecto (resueltas por el humano tras revisar la spec)
 
@@ -622,15 +720,25 @@ contenido.
 | N-19 | D34 nace en Windows, pero `PermissionError` existe en cualquier sistema. | ¿El reintento depende del sistema operativo? | No: se reintenta ante `PermissionError` en cualquier sistema (es lo más simple y los tests no dependen de la plataforma). (§6.13) | Resuelta. Decisión del humano: se confirma la suposición. |
 | N-20 | Excepción relanzada tras 5 fallos y cuerpo del 500. | ¿Qué excepción se propaga y qué cuerpo tiene el 500? | Se relanza la `PermissionError` del último intento. El cuerpo del 500 es el por defecto de FastAPI/Starlette; los tests solo comprueban el código. (§6.13, §7, CA-65, CA-66) | Resuelta. Decisión del humano: se confirma la suposición. |
 
+### 10.5. Dudas nuevas de la ronda D35 (pendientes de revisión humana)
+
+| ID | Duda | Pregunta al humano | Suposición | Estado y decisión |
+|---|---|---|---|---|
+| N-21 | D35 pide convertir a «texto representable» las cadenas no codificables, pero no dice cómo. | ¿Qué texto sustituye a un sustituto suelto en los errores? | `valor.encode("utf-8", "backslashreplace").decode("utf-8")`: cada sustituto pasa a ser el texto `\ud800` (6 caracteres) y el resto de la cadena se conserva. Es determinista, no pierde información y no necesita dependencias. Se descartan `"?"` y `U+FFFD`, que ocultan qué carácter llegó. (§6.14, CA-68 a CA-73) | Abierta. |
+| N-22 | En `nombre` (y quizá en `email`) un sustituto suelto puede pasar la validación de Pydantic: se guardaría en memoria y el fallo llegaría después, al responder o al guardar (500 con el cambio ya hecho, N-10). | ¿Dónde se rechaza? | En la validación del modelo `EmpleadoCrear`, con `loc` `["body", "nombre"]` o `["body", "email"]`, antes de ejecutar el endpoint; si Pydantic o `EmailStr` ya lo rechazan, no se añade nada. No se fijan el `type` ni el `msg` del error (dependen de quién lo rechace); sí el código y el `loc`. (§3.1, §6.14, CA-68, CA-69, CA-71) | Abierta. |
+| N-23 | D35 habla de «cualquier cadena de los errores». Un sustituto también puede venir en una **clave** del objeto JSON, que aparece en el `input` de un error de campo que falta. | ¿Se convierten también las claves? | Sí: la sustitución recorre valores y claves de diccionarios, listas y tuplas. Una clave desconocida con sustituto en un cuerpo por lo demás válido se ignora (§3) y no provoca error. (§6.14, CA-73) | Abierta. |
+| N-24 | D35 se refiere al cuerpo. Los parámetros de query (`cargo`, `activo`, `vencidos`), la ruta y los cuerpos con bytes que no son UTF-8 válido (no escapes) no se mencionan. | ¿Hay que cubrirlos? | No en esta ronda: no se añaden CA. Se mantiene la regla general de §6.14 («ninguna entrada del cliente provoca 500»); si el QA encuentra un 500 por esa vía, se tratará como hallazgo con destino `arquitecto`. | Abierta. |
+| N-25 | Un par de sustitutos válido (`😀`) no debe rechazarse por error. | ¿Se acepta? | Sí: el JSON lo convierte en un carácter normal (😀) y se acepta en `nombre`. Se comprueba como control dentro de CA-68 (sin CA propio, para que el CA falle antes de la corrección). | Abierta. |
+
 ## 11. Trazabilidad con la rúbrica
 
 | Criterio de la rúbrica | Criterios de aceptación |
 |---|---|
-| 1. Modelo Empleado (campos `id`, `nombre`, `email`, `cargo` enum, `activo`; rechaza email inválido y cargo fuera del enum) | CA-01, CA-03 ★, CA-04, CA-05, CA-06, CA-07, CA-08, CA-09, CA-10, CA-24, CA-59 |
-| 2. Modelo Contrato y relación con Empleado | CA-29 ★, CA-30, CA-31, CA-32, CA-33, CA-34, CA-35, CA-36, CA-37, CA-38, CA-39, CA-40, CA-58, CA-59 |
-| 3. Endpoints CRUD de empleados (POST 201, GET lista, GET id con 404, PUT, DELETE) | CA-01 ★, CA-02, CA-11, CA-12, CA-13 ★, CA-14, CA-15, CA-16, CA-17, CA-18, CA-19, CA-20, CA-21, CA-22, CA-23, CA-24, CA-25, CA-26, CA-27, CA-28, CA-53 |
-| 4. Endpoints de contratos (`POST` y `GET` con `vencidos=true`, contra un empleado real) | CA-29 ★, CA-36, CA-37, CA-40, CA-41, CA-42, CA-43, CA-44, CA-45, CA-46, CA-54, CA-61, CA-62 |
+| 1. Modelo Empleado (campos `id`, `nombre`, `email`, `cargo` enum, `activo`; rechaza email inválido y cargo fuera del enum) | CA-01, CA-03 ★, CA-04, CA-05, CA-06, CA-07, CA-08, CA-09, CA-10, CA-24, CA-59, CA-68, CA-69, CA-70, CA-71, CA-73 |
+| 2. Modelo Contrato y relación con Empleado | CA-29 ★, CA-30, CA-31, CA-32, CA-33, CA-34, CA-35, CA-36, CA-37, CA-38, CA-39, CA-40, CA-58, CA-59, CA-72, CA-73 |
+| 3. Endpoints CRUD de empleados (POST 201, GET lista, GET id con 404, PUT, DELETE) | CA-01 ★, CA-02, CA-11, CA-12, CA-13 ★, CA-14, CA-15, CA-16, CA-17, CA-18, CA-19, CA-20, CA-21, CA-22, CA-23, CA-24, CA-25, CA-26, CA-27, CA-28, CA-53, CA-68, CA-71 |
+| 4. Endpoints de contratos (`POST` y `GET` con `vencidos=true`, contra un empleado real) | CA-29 ★, CA-36, CA-37, CA-40, CA-41, CA-42, CA-43, CA-44, CA-45, CA-46, CA-54, CA-61, CA-62, CA-72 |
 | 5. Pruebas con pytest (alta correcta, validación rechazada, listado con filtros, registro de contrato) | **CA-01** (alta correcta), **CA-03** (validación rechazada), **CA-13** (listado con filtros), **CA-29** (registro de contrato) |
-| Requisito del enunciado sin criterio propio: persistencia en `empleados.json` (con D30, D31 y D34) | CA-47, CA-48, CA-49, CA-50, CA-51, CA-52, CA-53, CA-54, CA-55, CA-56, CA-57, CA-60, CA-63, CA-64, CA-65, CA-66, CA-67 |
+| Requisito del enunciado sin criterio propio: persistencia en `empleados.json` (con D30, D31, D34 y D35) | CA-47, CA-48, CA-49, CA-50, CA-51, CA-52, CA-53, CA-54, CA-55, CA-56, CA-57, CA-60, CA-63, CA-64, CA-65, CA-66, CA-67, CA-68 a CA-73 (no se guarda nada) |
 
 ★ = una de las 4 pruebas obligatorias del criterio 5.
