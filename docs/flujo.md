@@ -100,8 +100,8 @@ Los prompts son cortos porque el contexto está en los ficheros; todos terminan 
 1. `git init`, `.gitignore` y los ficheros del sistema de agentes (`AGENTS.md`, `CLAUDE.md`,
    `.claude/`) y de `docs/` (`enunciado.md` y este fichero). Commit: «Inicio».
 2. Estudio funcional del enunciado: decidir los puntos que no concreta y añadirlos a la sección
-   «Decisiones del humano» de `docs/enunciado.md` (sección 3 de este fichero).
-   Commit: «Decisiones previas del humano».
+   «Decisiones del humano» de `docs/enunciado.md` (sección 3 de este fichero). No tiene commit
+   propio: las 29 decisiones entraron en el primer commit al reiniciar el repositorio.
 3. Abrir Claude Code en la carpeta del proyecto: `claude`.
 
 ### 1. Arquitecto: primera versión de la spec
@@ -214,3 +214,32 @@ la fase roja.
 | 4d. Bucle automático | 04/12/2026 | Vuelta 1: el desarrollador quita guardar() del lifespan → QA vuelta 2: OK con warnings (0 KO, 3 WARNING). Vuelta 3, decidida por el humano: el tester refuerza el test de CA-50 (W-1) → QA vuelta 3: OK (0 KO, 0 WARNING) | Desarrollador: corrección vuelta 1, QA vuelta 2, Tester: corrección vuelta 2 y QA vuelta 3 |
 | 5. Decisiones del humano | 04/12/2026 | La cadena paró por un conflicto con el test de CA-35: es un error del test, se corrige y se continúa. WARNING de la vuelta 2: W-1 se corrige (vuelta 3); W-2 (parámetro id) y W-3 (mutación en el sitio) se aceptan | — |
 | 6. Verificación final | 04/12/2026 | pytest: 71 passed; mypy sin errores (7 ficheros); Ruff check y format sin errores. Prueba automática contra el servidor real (uvicorn): 20 peticiones (altas válida e inválida, filtros por cargo y activo, detalle, 404, PUT, DELETE lógico, contratos, 409 con empleado de baja, vencidos=true/false), todas con el código esperado. Datos en app/db/empleados.json y recargados tras reiniciar el servidor (nuevo alta con id 3); fichero borrado y repo limpio; prueba manual del humano en /docs (Swagger UI): alta, listado con filtros y alta de contrato correctos | Entrega |
+| R0. Ronda: arnés y decisiones | 06/12/2026 | Ajustes del arnés tras la revisión independiente y decisiones D30 a D33 en `docs/enunciado.md` (la D27 queda sustituida por la D30) | Arnés: ajustes tras la revisión independiente y Decisiones del humano: D30 a D33 tras la revisión |
+| R1. Ronda: Arquitecto v3 | | | |
+| R2a. Ronda: tester | | | |
+| R2b. Ronda: desarrollador | | | |
+| R2c. Ronda: QA | | | |
+| R3. Ronda: verificación final | | | |
+
+## 6. Revisión independiente y ronda de correcciones
+
+**Qué se hizo.** Tras la entrega, una sesión nueva de Claude Code, sin el contexto del desarrollo,
+actuó como profesor: revisó el zip y el repositorio público y emitió hallazgos.
+
+**Hallazgos que se corrigen y con qué decisión:**
+
+| Hallazgo | Corrección |
+|---|---|
+| Escrituras concurrentes que pueden corromper el JSON o repetir ids | D30 |
+| `salario_anual` infinito aceptado | D31 |
+| Error 500 al enviar `NaN` | D32 |
+| La frontera «termina hoy» del filtro `vencidos` no tiene test | D33 |
+| El prompt del desarrollador pedía `guardar()` tras el `yield`; los informes del QA no se conservaban; el paso 0 de este fichero citaba un commit inexistente | Arnés |
+
+**Hallazgos que no se corrigen y por qué:**
+
+| Hallazgo | Motivo |
+|---|---|
+| Baja irreversible y email no único | El enunciado no lo pide; está fuera de alcance |
+| `practicas` sin tilde | Es la D14: una convención para valores que viajan en JSON y en URL |
+| Integridad de los datos al cargar y detalles menores | No compensan otra ronda |

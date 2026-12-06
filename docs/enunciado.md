@@ -88,6 +88,10 @@ como **resueltas**, con la decisión tomada.
 | 24 | ¿Se respetan las mayúsculas del email? | Se acepta la **normalización de `EmailStr`**, que pasa el dominio a minúsculas (`Ana@EMPRESA.com` se guarda como `Ana@empresa.com`). Los tests usan emails en minúsculas. |
 | 25 | ¿Un `nombre` con solo espacios es válido? | **No.** Se recortan los espacios de los extremos; si queda vacío, **422**. El límite de 100 caracteres se aplica después de recortar. |
 | 26 | ¿`fecha_inicio` puede ser futura? | **Sí**: se pueden registrar contratos que empiezan más adelante. |
-| 27 | ¿El guardado del JSON debe ser atómico? | **No**: escritura directa del fichero. La escritura atómica va a «Fuera de alcance». |
+| 27 | ¿El guardado del JSON debe ser atómico? | **No**: escritura directa del fichero. La escritura atómica va a «Fuera de alcance». Sustituida por D30. |
 | 28 | ¿Ids no válidos en la ruta? | Un id que no es un número (`/empleados/abc`) da **422**, automático de FastAPI. Un número que no existe, incluidos 0 y negativos, da **404**. |
 | 29 | Todo lo no previsto aquí | Se aplica el **comportamiento por defecto de FastAPI y Pydantic v2**. Por ejemplo: `fecha_fin` sin valor se devuelve como `null`, los campos desconocidos del cuerpo se ignoran y las fechas van en formato ISO (`AAAA-MM-DD`). |
+| 30 | ¿Escrituras concurrentes? | Ninguna combinación de peticiones simultáneas puede corromper `empleados.json` ni repetir ids. Cada operación de escritura (el cambio en memoria y el guardado) se hace en **exclusión mutua**, y el guardado es **atómico**: se escribe en un fichero temporal de la misma carpeta y se sustituye con `os.replace`. Sin dependencias nuevas. |
+| 31 | ¿Números no finitos? | `salario_anual` debe ser un **número finito**: `NaN`, `Infinity`, `-Infinity` y los valores que desbordan, como `1e999`, dan **422**. |
+| 32 | ¿Errores 500 por la entrada? | Ninguna entrada del cliente puede provocar un **500**: un `NaN` o un infinito en cualquier campo del cuerpo da **422**, con el formato habitual de `detail`. |
+| 33 | ¿Test de la frontera de «vencido»? | Tiene que haber tests que **fijen el día de hoy**, sin depender de la fecha real, y comprueben que un contrato que termina hoy **no** está vencido y uno que terminó ayer **sí**. El arquitecto define el punto que sustituyen los tests. |
