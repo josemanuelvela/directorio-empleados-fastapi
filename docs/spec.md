@@ -29,8 +29,8 @@ fechas usan formato ISO `AAAA-MM-DD`.
 
 | Campo | Tipo | Obligatorio | Por defecto | Reglas de validación |
 |---|---|---|---|---|
-| `nombre` | `str` | Sí | — | Se recortan los espacios de los extremos. Después de recortar: longitud mínima 1 y máxima 100. Debe poder codificarse en UTF-8 (sin sustitutos Unicode sueltos, D35, §6.14). Si no, 422. |
-| `email` | `EmailStr` | Sí | — | Email válido según `EmailStr` y codificable en UTF-8 (sin sustitutos sueltos, D35); si no, 422. Se acepta la normalización de `EmailStr` (dominio en minúsculas). No es único. |
+| `nombre` | `str` | Sí | — | Se recortan los espacios de los extremos. Después de recortar: longitud mínima 1 y máxima 100. Debe poder codificarse en UTF-8 (sin sustitutos Unicode sueltos, D35, §6.14); ya lo cumple Pydantic (error `string_unicode`), sin validación añadida. Si no, 422. |
+| `email` | `EmailStr` | Sí | — | Email válido según `EmailStr` y codificable en UTF-8 (sin sustitutos sueltos, D35; ya lo cumple `EmailStr`, error `value_error`, sin validación añadida); si no, 422. Se acepta la normalización de `EmailStr` (dominio en minúsculas). No es único. |
 | `cargo` | `Cargo` (enum) | Sí | — | Uno de los valores exactos del enum `Cargo`; cualquier otro (incluidas variantes con mayúsculas) da 422. |
 
 **Salida: `Empleado`**
@@ -211,11 +211,12 @@ Los endpoints 1 a 5 van en `app/routers/empleados.py` y los 6 y 7 en `app/router
       `detail`, nunca 500, y **no se guarda nada**: ni cambia la memoria ni se escribe el fichero.
       - `nombre` y `email` rechazan las cadenas no codificables en UTF-8 en la propia validación del
         modelo `EmpleadoCrear` (§3.1), con un error cuyo `loc` es `["body", "nombre"]` o
-        `["body", "email"]`. Si Pydantic o `EmailStr` ya las rechazan por sí mismos, basta con eso;
-        si no, el modelo añade una validación (por ejemplo, un `field_validator` que intenta
-        `valor.encode("utf-8")` y, si lanza `UnicodeEncodeError`, lanza `ValueError` con el mensaje
-        `"El texto contiene caracteres no representables en UTF-8"`). El tipo y el mensaje del error
-        no se fijan; sí el código y el `loc`. Así el valor nunca llega a la memoria ni al fichero.
+        `["body", "email"]`. Ya lo cumplen Pydantic en `nombre` (error `string_unicode`, también
+        con `"Ana\ud800"`) y `EmailStr` en `email` (error `value_error`), comprobado por el humano
+        (N-22): **no se añade ninguna validación al modelo**. El tipo y el mensaje del error no se
+        fijan; sí el código y el `loc`. Así el valor nunca llega a la memoria ni al fichero. El
+        único 500 actual se produce en el manejador del 422, al serializar el `input` del error, y
+        lo corrige la sustitución descrita más abajo.
       - `cargo`, `tipo` y las fechas ya los rechaza su propia validación (enum o fecha).
       - Un **par** de sustitutos válido (por ejemplo, `😀`) no es un sustituto suelto: el
         JSON lo convierte en un carácter normal (😀) y se acepta.
@@ -720,15 +721,18 @@ contenido.
 | N-19 | D34 nace en Windows, pero `PermissionError` existe en cualquier sistema. | ¿El reintento depende del sistema operativo? | No: se reintenta ante `PermissionError` en cualquier sistema (es lo más simple y los tests no dependen de la plataforma). (§6.13) | Resuelta. Decisión del humano: se confirma la suposición. |
 | N-20 | Excepción relanzada tras 5 fallos y cuerpo del 500. | ¿Qué excepción se propaga y qué cuerpo tiene el 500? | Se relanza la `PermissionError` del último intento. El cuerpo del 500 es el por defecto de FastAPI/Starlette; los tests solo comprueban el código. (§6.13, §7, CA-65, CA-66) | Resuelta. Decisión del humano: se confirma la suposición. |
 
-### 10.5. Dudas nuevas de la ronda D35 (pendientes de revisión humana)
+### 10.5. Dudas nuevas de la ronda D35 (resueltas por el humano tras revisar la spec)
+
+Todas están resueltas: N-21, N-23 y N-25 se confirman tal como estaban; N-22 se corrige y N-24 se
+confirma con lo comprobado por el humano.
 
 | ID | Duda | Pregunta al humano | Suposición | Estado y decisión |
 |---|---|---|---|---|
-| N-21 | D35 pide convertir a «texto representable» las cadenas no codificables, pero no dice cómo. | ¿Qué texto sustituye a un sustituto suelto en los errores? | `valor.encode("utf-8", "backslashreplace").decode("utf-8")`: cada sustituto pasa a ser el texto `\ud800` (6 caracteres) y el resto de la cadena se conserva. Es determinista, no pierde información y no necesita dependencias. Se descartan `"?"` y `U+FFFD`, que ocultan qué carácter llegó. (§6.14, CA-68 a CA-73) | Abierta. |
-| N-22 | En `nombre` (y quizá en `email`) un sustituto suelto puede pasar la validación de Pydantic: se guardaría en memoria y el fallo llegaría después, al responder o al guardar (500 con el cambio ya hecho, N-10). | ¿Dónde se rechaza? | En la validación del modelo `EmpleadoCrear`, con `loc` `["body", "nombre"]` o `["body", "email"]`, antes de ejecutar el endpoint; si Pydantic o `EmailStr` ya lo rechazan, no se añade nada. No se fijan el `type` ni el `msg` del error (dependen de quién lo rechace); sí el código y el `loc`. (§3.1, §6.14, CA-68, CA-69, CA-71) | Abierta. |
-| N-23 | D35 habla de «cualquier cadena de los errores». Un sustituto también puede venir en una **clave** del objeto JSON, que aparece en el `input` de un error de campo que falta. | ¿Se convierten también las claves? | Sí: la sustitución recorre valores y claves de diccionarios, listas y tuplas. Una clave desconocida con sustituto en un cuerpo por lo demás válido se ignora (§3) y no provoca error. (§6.14, CA-73) | Abierta. |
-| N-24 | D35 se refiere al cuerpo. Los parámetros de query (`cargo`, `activo`, `vencidos`), la ruta y los cuerpos con bytes que no son UTF-8 válido (no escapes) no se mencionan. | ¿Hay que cubrirlos? | No en esta ronda: no se añaden CA. Se mantiene la regla general de §6.14 («ninguna entrada del cliente provoca 500»); si el QA encuentra un 500 por esa vía, se tratará como hallazgo con destino `arquitecto`. | Abierta. |
-| N-25 | Un par de sustitutos válido (`😀`) no debe rechazarse por error. | ¿Se acepta? | Sí: el JSON lo convierte en un carácter normal (😀) y se acepta en `nombre`. Se comprueba como control dentro de CA-68 (sin CA propio, para que el CA falle antes de la corrección). | Abierta. |
+| N-21 | D35 pide convertir a «texto representable» las cadenas no codificables, pero no dice cómo. | ¿Qué texto sustituye a un sustituto suelto en los errores? | `valor.encode("utf-8", "backslashreplace").decode("utf-8")`: cada sustituto pasa a ser el texto `\ud800` (6 caracteres) y el resto de la cadena se conserva. Es determinista, no pierde información y no necesita dependencias. Se descartan `"?"` y `U+FFFD`, que ocultan qué carácter llegó. (§6.14, CA-68 a CA-73) | Resuelta. Decisión del humano: se confirma la suposición. |
+| N-22 | En `nombre` (y quizá en `email`) un sustituto suelto puede pasar la validación de Pydantic: se guardaría en memoria y el fallo llegaría después, al responder o al guardar (500 con el cambio ya hecho, N-10). | ¿Dónde se rechaza? | En la validación del modelo `EmpleadoCrear`, con `loc` `["body", "nombre"]` o `["body", "email"]`, antes de ejecutar el endpoint; si Pydantic o `EmailStr` ya lo rechazan, no se añade nada. No se fijan el `type` ni el `msg` del error (dependen de quién lo rechace); sí el código y el `loc`. (§3.1, §6.14, CA-68, CA-69, CA-71) | Resuelta. Decisión del humano: se corrige. Pydantic ya rechaza un sustituto suelto en `nombre` (error `string_unicode`, también en `"Ana\ud800"`), `EmailStr` lo rechaza en `email` (`value_error`) y el par válido `"Ana 😀"` se acepta. No se añade validación en el modelo: el 500 se produce solo en el manejador del 422, al serializar el `input`. T-18 toca solo `app/main.py`. La regla de §3.1 y §6.14 se mantiene como comportamiento, que ya cumplen Pydantic y `EmailStr`. |
+| N-23 | D35 habla de «cualquier cadena de los errores». Un sustituto también puede venir en una **clave** del objeto JSON, que aparece en el `input` de un error de campo que falta. | ¿Se convierten también las claves? | Sí: la sustitución recorre valores y claves de diccionarios, listas y tuplas. Una clave desconocida con sustituto en un cuerpo por lo demás válido se ignora (§3) y no provoca error. (§6.14, CA-73) | Resuelta. Decisión del humano: se confirma la suposición. |
+| N-24 | D35 se refiere al cuerpo. Los parámetros de query (`cargo`, `activo`, `vencidos`), la ruta y los cuerpos con bytes que no son UTF-8 válido (no escapes) no se mencionan. | ¿Hay que cubrirlos? | No en esta ronda: no se añaden CA. Se mantiene la regla general de §6.14 («ninguna entrada del cliente provoca 500»); si el QA encuentra un 500 por esa vía, se tratará como hallazgo con destino `arquitecto`. | Resuelta. Decisión del humano: se confirma la suposición. Comprobado con el código actual: un cuerpo con bytes que no son UTF-8 da 400, y un sustituto o un byte inválido en la query (`cargo`, `vencidos`) o en la ruta (`/empleados/{id}`) da 422. Ninguno da 500. |
+| N-25 | Un par de sustitutos válido (`😀`) no debe rechazarse por error. | ¿Se acepta? | Sí: el JSON lo convierte en un carácter normal (😀) y se acepta en `nombre`. Se comprueba como control dentro de CA-68 (sin CA propio, para que el CA falle antes de la corrección). | Resuelta. Decisión del humano: se confirma la suposición. |
 
 ## 11. Trazabilidad con la rúbrica
 
