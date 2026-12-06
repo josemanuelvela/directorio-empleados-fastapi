@@ -8,7 +8,7 @@ una. Lo mantiene el humano; ningún agente lo modifica.
 
 | Fichero | Qué es |
 |---|---|
-| `docs/enunciado.md` | Entrada del arquitecto: el enunciado y la rúbrica, más las 29 «Decisiones del humano» sobre lo que el enunciado no concreta (resumen en la sección 3) |
+| `docs/enunciado.md` | Entrada del arquitecto: el enunciado y la rúbrica, más las «Decisiones del humano» (29 previas a la entrega y D30 a D35 tras las revisiones) sobre lo que el enunciado no concreta (resumen en la sección 3) |
 | `AGENTS.md` | Reglas del proyecto para cualquier agente: stack, entorno, carpetas, comandos, reglas en tres niveles (siempre / preguntar antes / nunca) y orquestación |
 | `CLAUDE.md` | Importa `AGENTS.md` (`@AGENTS.md`) para Claude Code, más dos notas propias del arnés |
 | `.claude/agents/arquitecto.md` | Convierte el enunciado en spec, tareas, `pyproject.toml`, `README.md` y esqueleto |
@@ -89,7 +89,7 @@ la sección «Decisiones del humano» de `docs/enunciado.md`: si una cambia, se 
 | 28 | Id no numérico en la ruta: 422; número inexistente (incluidos 0 y negativos): 404 |
 | 29 | Todo lo no previsto: comportamiento por defecto de FastAPI y Pydantic v2 |
 
-Las decisiones D30 a D33 se tomaron después de la entrega, tras la revisión independiente (ver sección 6).
+Las decisiones D30 a D35 se tomaron después de la entrega: D30 a D33 tras la primera revisión independiente, D34 tras la verificación final y D35 tras la segunda revisión independiente (ver sección 6).
 
 ## 4. Paso a paso
 
@@ -222,6 +222,12 @@ la fase roja.
 | R2b. Ronda: desarrollador | 06/12/2026 | T-11 a T-16: 93 passed estable, mypy y Ruff sin errores; la cadena paró porque ruff format fallaba en un bloque de docs/spec.md (Arquitecto v6). T-17: 98 passed, mypy y Ruff sin errores | Desarrollador: verde ronda 2 y Desarrollador: verde D34 |
 | R2c. Ronda: QA | 06/12/2026 | QA vuelta 4: OK con warnings (0 KO, 3 WARNING: W-01 se mantiene, W-02 y W-03 se aceptan). QA vuelta 5: OK con warnings (0 KO, 1 WARNING aceptado). Sin vueltas de corrección | QA vuelta 4 y QA vuelta 5 |
 | R3. Ronda: verificación final | 06/12/2026 | pytest: 98 passed; mypy y Ruff (check y format) sin errores; la mutación «<» → «<=» en vencidos hace fallar test_frontera_vencido_termina_hoy_es_vigente. API real con uvicorn: 3 ejecuciones de concurrencia (32 hilos, 1.200 POST a /empleados y /empleados/1/contratos) sin ningún 500: todas 201, JSON válido, sin ids repetidos, 601 empleados y 601 contratos guardados = respuestas 201, datos recargados tras reiniciar; salario_anual 1e999, NaN y -Infinity → 422; {"nombre": NaN} → 422; alta y GET normales correctos; app/db/ borrado y repo limpio | Entrega v2 |
+| S0. Segunda revisión: D35 | 06/12/2026 | Decisión D35 en `docs/enunciado.md` tras la segunda revisión independiente (sustituto Unicode suelto → 422, nunca 500) y ajustes de este fichero | Decisiones del humano: D35 tras la segunda revisión |
+| S1. Segunda ronda: Arquitecto v9 | | | |
+| S2a. Segunda ronda: tester | | | |
+| S2b. Segunda ronda: desarrollador | | | |
+| S2c. Segunda ronda: QA | | | |
+| S3. Segunda ronda: verificación final | | | |
 
 ## 6. Revisión independiente y ronda de correcciones
 
@@ -238,6 +244,8 @@ actuó como profesor: revisó el zip y el repositorio público y emitió hallazg
 | La frontera «termina hoy» del filtro `vencidos` no tiene test | D33 |
 | Verificación final: con 32 hilos en Windows, `os.replace` fallaba a veces con `PermissionError` (3 de 3.600 POST con 500) | D34 |
 | El prompt del desarrollador pedía `guardar()` tras el `yield`; los informes del QA no se conservaban; el paso 0 de este fichero citaba un commit inexistente | Arnés |
+| Segunda revisión independiente: un sustituto Unicode suelto (`\ud800`) en un campo de texto daba 500 | D35 |
+| Segunda revisión: `docs/flujo.md` seguía hablando de 29 decisiones y de D30 a D33 | Documentación |
 
 **Hallazgos que no se corrigen y por qué:**
 
@@ -246,3 +254,6 @@ actuó como profesor: revisó el zip y el repositorio público y emitió hallazg
 | Baja irreversible y email no único | El enunciado no lo pide; está fuera de alcance |
 | `practicas` sin tilde | Es la D14: una convención para valores que viajan en JSON y en URL |
 | Integridad de los datos al cargar y detalles menores | No compensan otra ronda |
+| N-10: si falla el guardado tras los 5 reintentos, el cambio ya está en memoria | Solo ocurre si el disco falla de forma persistente; reestructurar las cuatro escrituras no compensa |
+| Coerciones de Pydantic en modo laxo (`"30000"` o `true` como número) | Es el comportamiento por defecto de Pydantic v2 (D29) |
+| `requirements.txt` incluye dependencias de desarrollo | Lo indica el README: se exporta con `uv export` para que pip instale también pytest, mypy y Ruff |
