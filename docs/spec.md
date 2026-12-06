@@ -608,18 +608,19 @@ contenido (en N-14 añade una comprobación a la decisión).
 | N-13 | Los tests de concurrencia con hilos (CA-53, CA-54) pueden pasar por casualidad aunque no haya cerrojo: no son deterministas. | ¿Basta con ellos? | Se complementan con CA-55, que comprueba de forma determinista que cada `guardar()` se ejecuta con el cerrojo adquirido. Se supone que `TestClient` admite peticiones simultáneas desde varios hilos. | Resuelta. Decisión del humano: se confirma la suposición. Además, se acepta que CA-53 y CA-54 puedan pasar por azar antes de la corrección (T-14), porque CA-55 cubre el cerrojo de forma determinista. |
 | N-14 | D31 cita `1e999`; un entero JSON enorme (por ejemplo, `1` seguido de 400 ceros) en `salario_anual` también desborda un `float`. | ¿Necesita un CA propio? | No: lo cubre la regla general de §6.14 (422, nunca 500); no se añade CA. | Resuelta. Decisión del humano: se confirma la suposición. Se ha comprobado que un entero que no cabe en un float ya da 422 (error float_type de Pydantic) con respuesta JSON válida, por lo que no necesita CA propio. |
 
-### 10.4. Dudas nuevas de la ronda D34 (abiertas, pendientes de revisión humana)
+### 10.4. Dudas nuevas de la ronda D34 (resueltas por el humano tras revisar la spec)
 
-Mientras el humano no diga otra cosa, se aplica la suposición (la opción más simple).
+Todas están resueltas: el humano ha confirmado cada suposición tal como estaba, sin cambios de
+contenido.
 
-| ID | Duda | Pregunta al humano | Suposición | Estado |
+| ID | Duda | Pregunta al humano | Suposición | Estado y decisión |
 |---|---|---|---|---|
-| N-15 | D34 dice «pausa breve y creciente», sin valores. | ¿Qué pausas exactas? | Lineales: `0.05 * n` s tras el intento fallido `n` (0,05; 0,10; 0,15; 0,20), 0,5 s como máximo en total; sin pausa tras el último intento. Fijas, para que los CA sean deterministas. (§6.13, CA-63 a CA-65) | Abierta |
-| N-16 | D34 deja abierto cómo evitar que los tests esperen. | ¿Qué punto se sustituye? | La función pública `storage.pausa(segundos)`, llamada por su nombre en cada reintento; no `time.sleep`, que es global para todo el proceso. (§7) | Abierta |
-| N-17 | ¿Se reintenta con el mismo temporal o se reescribe uno nuevo? | ¿Reutilizar el temporal? | El mismo temporal en todos los intentos (ya está escrito y cerrado); se borra solo si se renuncia. (§6.13, CA-63) | Abierta |
-| N-18 | Las pausas se hacen con el cerrojo adquirido. | ¿Es aceptable que las demás escrituras esperen hasta 0,5 s? | Sí: soltar el cerrojo durante la pausa permitiría que otra escritura guardase entre medias y complicaría el diseño. Las lecturas no esperan. (§6.13) | Abierta |
-| N-19 | D34 nace en Windows, pero `PermissionError` existe en cualquier sistema. | ¿El reintento depende del sistema operativo? | No: se reintenta ante `PermissionError` en cualquier sistema (es lo más simple y los tests no dependen de la plataforma). (§6.13) | Abierta |
-| N-20 | Excepción relanzada tras 5 fallos y cuerpo del 500. | ¿Qué excepción se propaga y qué cuerpo tiene el 500? | Se relanza la `PermissionError` del último intento. El cuerpo del 500 es el por defecto de FastAPI/Starlette; los tests solo comprueban el código. (§6.13, §7, CA-65, CA-66) | Abierta |
+| N-15 | D34 dice «pausa breve y creciente», sin valores. | ¿Qué pausas exactas? | Lineales: `0.05 * n` s tras el intento fallido `n` (0,05; 0,10; 0,15; 0,20), 0,5 s como máximo en total; sin pausa tras el último intento. Fijas, para que los CA sean deterministas. (§6.13, CA-63 a CA-65) | Resuelta. Decisión del humano: se confirma la suposición. |
+| N-16 | D34 deja abierto cómo evitar que los tests esperen. | ¿Qué punto se sustituye? | La función pública `storage.pausa(segundos)`, llamada por su nombre en cada reintento; no `time.sleep`, que es global para todo el proceso. (§7) | Resuelta. Decisión del humano: se confirma la suposición. |
+| N-17 | ¿Se reintenta con el mismo temporal o se reescribe uno nuevo? | ¿Reutilizar el temporal? | El mismo temporal en todos los intentos (ya está escrito y cerrado); se borra solo si se renuncia. (§6.13, CA-63) | Resuelta. Decisión del humano: se confirma la suposición. |
+| N-18 | Las pausas se hacen con el cerrojo adquirido. | ¿Es aceptable que las demás escrituras esperen hasta 0,5 s? | Sí: soltar el cerrojo durante la pausa permitiría que otra escritura guardase entre medias y complicaría el diseño. Las lecturas no esperan. (§6.13) | Resuelta. Decisión del humano: se confirma la suposición. |
+| N-19 | D34 nace en Windows, pero `PermissionError` existe en cualquier sistema. | ¿El reintento depende del sistema operativo? | No: se reintenta ante `PermissionError` en cualquier sistema (es lo más simple y los tests no dependen de la plataforma). (§6.13) | Resuelta. Decisión del humano: se confirma la suposición. |
+| N-20 | Excepción relanzada tras 5 fallos y cuerpo del 500. | ¿Qué excepción se propaga y qué cuerpo tiene el 500? | Se relanza la `PermissionError` del último intento. El cuerpo del 500 es el por defecto de FastAPI/Starlette; los tests solo comprueban el código. (§6.13, §7, CA-65, CA-66) | Resuelta. Decisión del humano: se confirma la suposición. |
 
 ## 11. Trazabilidad con la rúbrica
 
