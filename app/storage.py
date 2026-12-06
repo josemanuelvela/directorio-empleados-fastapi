@@ -1,6 +1,9 @@
 """Carga y guardado de los datos en app/db/empleados.json."""
 
 import json
+import os
+import tempfile
+import threading
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -11,6 +14,8 @@ RUTA_DATOS = Path(__file__).resolve().parent / "db" / "empleados.json"
 
 empleados: list[Empleado] = []
 contratos: list[Contrato] = []
+
+cerrojo = threading.Lock()
 
 
 def cargar() -> None:
@@ -44,6 +49,19 @@ def guardar() -> None:
         "contratos": [c.model_dump(mode="json") for c in contratos],
     }
     RUTA_DATOS.parent.mkdir(parents=True, exist_ok=True)
-    RUTA_DATOS.write_text(
-        json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    texto = json.dumps(datos, ensure_ascii=False, indent=2)
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", dir=RUTA_DATOS.parent, delete=False
+    ) as temporal:
+        ruta_temporal = Path(temporal.name)
+        try:
+            temporal.write(texto)
+        except BaseException:
+            temporal.close()
+            ruta_temporal.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(ruta_temporal, RUTA_DATOS)
+    except BaseException:
+        ruta_temporal.unlink(missing_ok=True)
+        raise

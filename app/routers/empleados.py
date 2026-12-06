@@ -19,11 +19,12 @@ def buscar_empleado(id_empleado: int) -> Empleado:
 @router.post("", response_model=Empleado, status_code=201)
 def crear_empleado(datos: EmpleadoCrear) -> Empleado:
     """Da de alta un empleado activo con el siguiente id."""
-    siguiente = max((e.id for e in storage.empleados), default=0) + 1
-    empleado = Empleado(id=siguiente, **datos.model_dump())
-    storage.empleados.append(empleado)
-    storage.guardar()
-    return empleado
+    with storage.cerrojo:
+        siguiente = max((e.id for e in storage.empleados), default=0) + 1
+        empleado = Empleado(id=siguiente, **datos.model_dump())
+        storage.empleados.append(empleado)
+        storage.guardar()
+        return empleado
 
 
 @router.get("", response_model=list[Empleado])
@@ -48,18 +49,20 @@ def obtener_empleado(id: int) -> Empleado:
 @router.put("/{id}", response_model=Empleado)
 def actualizar_empleado(id: int, datos: EmpleadoCrear) -> Empleado:
     """Sustituye nombre, email y cargo del empleado."""
-    empleado = buscar_empleado(id)
-    empleado.nombre = datos.nombre
-    empleado.email = datos.email
-    empleado.cargo = datos.cargo
-    storage.guardar()
-    return empleado
+    with storage.cerrojo:
+        empleado = buscar_empleado(id)
+        empleado.nombre = datos.nombre
+        empleado.email = datos.email
+        empleado.cargo = datos.cargo
+        storage.guardar()
+        return empleado
 
 
 @router.delete("/{id}", response_model=Empleado)
 def dar_de_baja_empleado(id: int) -> Empleado:
     """Da de baja lógica al empleado (activo=false)."""
-    empleado = buscar_empleado(id)
-    empleado.activo = False
-    storage.guardar()
-    return empleado
+    with storage.cerrojo:
+        empleado = buscar_empleado(id)
+        empleado.activo = False
+        storage.guardar()
+        return empleado

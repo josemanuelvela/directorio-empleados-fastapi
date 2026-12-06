@@ -46,7 +46,7 @@ class ContratoCrear(BaseModel):
 
     fecha_inicio: date
     fecha_fin: date | None = None
-    salario_anual: float = Field(gt=0)
+    salario_anual: float = Field(gt=0, allow_inf_nan=False)
     tipo: TipoContrato
 
     @model_validator(mode="after")
