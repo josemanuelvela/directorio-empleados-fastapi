@@ -26,7 +26,7 @@ app.include_router(empleados.router)
 app.include_router(contratos.router)
 
 
-def sustituir_no_finitos(valor: Any) -> Any:
+def sustituir_no_representables(valor: Any) -> Any:
     """Pasa a texto los float no finitos y las cadenas no codificables en UTF-8."""
     if isinstance(valor, float) and not math.isfinite(valor):
         if math.isnan(valor):
@@ -36,11 +36,11 @@ def sustituir_no_finitos(valor: Any) -> Any:
         return valor.encode("utf-8", "backslashreplace").decode("utf-8")
     if isinstance(valor, dict):
         return {
-            sustituir_no_finitos(clave): sustituir_no_finitos(v)
+            sustituir_no_representables(clave): sustituir_no_representables(v)
             for clave, v in valor.items()
         }
     if isinstance(valor, list | tuple):
-        return [sustituir_no_finitos(v) for v in valor]
+        return [sustituir_no_representables(v) for v in valor]
     return valor
 
 
@@ -48,6 +48,6 @@ def sustituir_no_finitos(valor: Any) -> Any:
 async def manejar_error_validacion(
     _peticion: Request, error: RequestValidationError
 ) -> JSONResponse:
-    """Devuelve el 422 habitual con los valores no finitos pasados a texto."""
-    detalle = sustituir_no_finitos(jsonable_encoder(error.errors()))
+    """Devuelve el 422 habitual sin valores que no se puedan serializar a JSON."""
+    detalle = sustituir_no_representables(jsonable_encoder(error.errors()))
     return JSONResponse(status_code=422, content={"detail": detalle})
