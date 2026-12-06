@@ -217,7 +217,7 @@ la fase roja.
 | 5. Decisiones del humano | 04/12/2026 | La cadena paró por un conflicto con el test de CA-35: es un error del test, se corrige y se continúa. WARNING de la vuelta 2: W-1 se corrige (vuelta 3); W-2 (parámetro id) y W-3 (mutación en el sitio) se aceptan | — |
 | 6. Verificación final | 04/12/2026 | pytest: 71 passed; mypy sin errores (7 ficheros); Ruff check y format sin errores. Prueba automática contra el servidor real (uvicorn): 20 peticiones (altas válida e inválida, filtros por cargo y activo, detalle, 404, PUT, DELETE lógico, contratos, 409 con empleado de baja, vencidos=true/false), todas con el código esperado. Datos en app/db/empleados.json y recargados tras reiniciar el servidor (nuevo alta con id 3); fichero borrado y repo limpio; prueba manual del humano en /docs (Swagger UI): alta, listado con filtros y alta de contrato correctos | Entrega |
 | R0. Ronda: arnés y decisiones | 06/12/2026 | Ajustes del arnés tras la revisión independiente y decisiones D30 a D33 en `docs/enunciado.md` (la D27 queda sustituida por la D30) | Arnés: ajustes tras la revisión independiente y Decisiones del humano: D30 a D33 tras la revisión |
-| R1. Ronda: Arquitecto v3 | | | |
+| R1. Ronda: Arquitecto v3 | 06/12/2026 | 10 CA nuevos (CA-53 a CA-62, 62 en total) y 6 tareas nuevas (T-11 a T-16); D30 a D33 aplicadas y la D27 sustituida; 7 dudas nuevas (N-08 a N-14) revisadas y confirmadas por el humano | Arquitecto v3 y Arquitecto v4 |
 | R2a. Ronda: tester | | | |
 | R2b. Ronda: desarrollador | | | |
 | R2c. Ronda: QA | | | |
