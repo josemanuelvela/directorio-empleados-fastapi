@@ -89,8 +89,7 @@ Usa siempre `python -m pytest` (no `pytest` a secas): así la raíz del proyecto
 - Refactorizar o «mejorar» código fuera de tu tarea: proponlo en el informe.
 - Usar `# type: ignore`, `# noqa` o `except:` sin tipo de excepción.
 - Leer ficheros `.env` o escribir secretos en el código.
-- Hacer commits. Los subagentes nunca los hacen; la sesión principal, solo cuando el humano lo pide o
-  al cerrar cada fase de una cadena (ver «Subagentes y orquestación»).
+- Hacer commits si eres un subagente.
 
 ## Código
 
@@ -114,7 +113,8 @@ Es código de entrega: tiene que quedar limpio, tipado y documentado.
 Patrón **secuencial** (flujo SDD): cada fase necesita la salida de la anterior (spec → tests → código
 → revisión), así que no se pueden paralelizar. El orquestador es la sesión principal y **solo lanza
 subagentes cuando el humano lo pide**. Los subagentes no se lanzan entre ellos: cada uno devuelve su
-informe y para.
+informe y para. Los commits los hace solo la sesión principal, cuando el humano lo pide o al cerrar
+cada fase de una cadena.
 
 | Orden | Subagente | Lee | Produce | No toca |
 |---|---|---|---|---|
@@ -132,9 +132,12 @@ Cómo se lanzan (prompts en `docs/flujo.md`):
 
 | Fase | Termina bien si… |
 |---|---|
-| `tester` | todos los tests fallan por una aserción, 0 errores, existen las 4 pruebas de la rúbrica y no plantea dudas |
+| `tester` | todos los tests fallan por una aserción, 0 errores, existen las 4 pruebas de la rúbrica y no plantea dudas. En una ronda de cambios sobre código ya implementado: los tests nuevos fallan por una aserción y los existentes siguen pasando, salvo los que justifique en su informe |
 | `desarrollador` | 100 % en verde, mypy y Ruff sin errores, y sin conflictos con los tests |
 | `qa-tester` | veredicto OK u «OK con warnings» (los WARNING los revisa el humano al final) |
+
+Como el `qa-tester` es de solo lectura, la sesión principal guarda su informe completo, tal cual,
+en `docs/qa/vuelta-N.md` y lo incluye en el commit «QA vuelta N».
 
 **Bucle automático ante un KO del QA** (máximo 3 vueltas de QA):
 

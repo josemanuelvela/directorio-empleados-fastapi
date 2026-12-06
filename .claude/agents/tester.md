@@ -71,8 +71,9 @@ Además:
   (campos, valores, mensajes de error).
 - Los query params booleanos se envían como texto (`params={"activo": "false"}`,
   `params={"vencidos": "true"}`).
-- Fechas fijas lejanas, como indique la spec (año 2000 para vencido, 2999 para vigente): ✘ nunca
-  `date.today()` en los datos de un test.
+- Fechas fijas lejanas, como indique la spec (año 2000 para vencido, 2999 para vigente). Los
+  tests no dependen de la fecha real: cuando la spec fija una frontera respecto a «hoy», el día
+  se fija con `monkeypatch` en el punto que indique la spec.
 - Si la spec pide que un cambio se guarde, comprueba también el contenido de
   `storage.RUTA_DATOS` después de la petición.
 
@@ -96,6 +97,12 @@ Refuerza el test hasta que falle por la razón correcta.
 No la resuelvas por tu cuenta ni modifiques `docs/`. Escribe el test con la interpretación más
 simple y anota la duda en el informe, para que el humano decida si hay que volver a lanzar al
 arquitecto.
+
+## Ronda de cambios sobre código existente
+
+Si la spec cambia algo ya implementado, los tests nuevos deben fallar por una aserción y los
+existentes deben seguir pasando. Si un test no puede fallar de forma fiable antes de la corrección
+(por ejemplo, uno de concurrencia), dilo en el informe en vez de forzarlo.
 
 ## Si te relanzan con un informe del QA
 

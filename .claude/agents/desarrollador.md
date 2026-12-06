@@ -58,7 +58,8 @@ Implementa el contrato de la sección «Contrato para los tests» de `docs/spec.
     `ensure_ascii=False` e `indent=2`, creando la carpeta si no existe;
   - las funciones leen `RUTA_DATOS` en cada llamada. ✘ Nunca como valor por defecto de un
     parámetro (`def cargar(ruta=RUTA_DATOS)`): los tests no podrían cambiarla.
-- `app/main.py`: un lifespan con `cargar()` antes del `yield` y `guardar()` después.
+- `app/main.py`: un lifespan con `cargar()` antes del `yield` y nada después: no se guarda al
+  apagar, porque ya se guarda tras cada cambio (spec §6.12).
 - Cada endpoint que modifica datos llama a `guardar()` justo después del cambio.
 - **No cambies el contrato** (`RUTA_DATOS`, `cargar()`, `guardar()`, `from app.main import app`):
   la fixture de los tests depende de él.
