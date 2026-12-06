@@ -1,11 +1,20 @@
 """Tests de los endpoints de /empleados/{id}/contratos."""
 
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.test_empleados import crear_contrato, crear_empleado
+from app.routers import contratos as rutas_contratos
+from tests.test_empleados import (
+    comprobar_422_estandar,
+    crear_contrato,
+    crear_empleado,
+    enviar_texto,
+    leer_fichero_valido,
+)
 
 NO_ENCONTRADO = {"detail": "Empleado no encontrado"}
 CONTRATO_VALIDO: dict[str, Any] = {
@@ -231,3 +240,126 @@ def test_listado_contratos_vencidos_no_booleano(client: TestClient) -> None:
         client.get("/empleados/1/contratos", params={"vencidos": "quizas"}).status_code
         == 422
     )
+
+
+# ---------- Ronda 2: concurrencia, valores no finitos y frontera de vencido ----------
+
+
+def test_contratos_concurrentes_ids_unicos(client: TestClient) -> None:
+    # CA-54
+    crear_empleado(client)
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        respuestas = list(
+            pool.map(
+                lambda _: client.post("/empleados/1/contratos", json=CONTRATO_VALIDO),
+                range(20),
+            )
+        )
+    assert [r.status_code for r in respuestas] == [201] * 20
+    assert {r.json()["id_contrato"] for r in respuestas} == set(range(1, 21))
+    assert len(contratos_del_empleado(client, 1)) == 20
+    assert len(leer_fichero_valido()["contratos"]) == 20
+
+
+def contrato_texto(**cambios: str) -> str:
+    """Contrato válido como texto JSON; cada valor sustituido va tal cual."""
+    campos = {
+        "fecha_inicio": '"2024-01-01"',
+        "fecha_fin": '"2024-12-31"',
+        "salario_anual": "30000.0",
+        "tipo": '"temporal"',
+    }
+    campos.update(cambios)
+    return "{" + ", ".join(f'"{k}": {v}' for k, v in campos.items()) + "}"
+
+
+@pytest.mark.parametrize(
+    ("salario", "entrada"),
+    [
+        ("NaN", "NaN"),
+        ("Infinity", "Infinity"),
+        ("-Infinity", "-Infinity"),
+        ("1e999", "Infinity"),
+    ],
+)
+def test_salario_no_finito_da_422(
+    client_sin_excepciones: TestClient, salario: str, entrada: str
+) -> None:
+    # CA-58
+    client = client_sin_excepciones
+    crear_empleado(client)
+    respuesta = enviar_texto(
+        client,
+        "POST",
+        "/empleados/1/contratos",
+        contrato_texto(salario_anual=salario),
+    )
+    errores = comprobar_422_estandar(respuesta)
+    assert len(errores) == 1
+    assert errores[0]["loc"] == ["body", "salario_anual"]
+    assert errores[0]["input"] == entrada
+    assert contratos_del_empleado(client, 1) == []
+
+
+@pytest.mark.parametrize(
+    "cambio",
+    [
+        {"fecha_inicio": "NaN"},
+        {"fecha_fin": "Infinity"},
+        {"tipo": "-Infinity"},
+    ],
+    ids=["fecha_inicio", "fecha_fin", "tipo"],
+)
+def test_contrato_con_valores_no_finitos_da_422(
+    client_sin_excepciones: TestClient, cambio: dict[str, str]
+) -> None:
+    # CA-59
+    crear_empleado(client_sin_excepciones)
+    respuesta = enviar_texto(
+        client_sin_excepciones,
+        "POST",
+        "/empleados/1/contratos",
+        contrato_texto(**cambio),
+    )
+    comprobar_422_estandar(respuesta)
+
+
+def fijar_hoy(monkeypatch: pytest.MonkeyPatch, dia: date) -> None:
+    """Sustituye hoy() del router de contratos por un día fijo."""
+    assert hasattr(rutas_contratos, "hoy")
+    monkeypatch.setattr(rutas_contratos, "hoy", lambda: dia)
+
+
+def preparar_frontera(client: TestClient) -> None:
+    """Empleado 1 con los contratos A, B, C y D de la frontera de vencido."""
+    crear_empleado(client)
+    for fin in ("2030-06-15", "2030-06-14", "2030-06-16", None):
+        crear_contrato(client, 1, fecha_inicio="2030-01-01", fecha_fin=fin)
+
+
+def ids_contratos(client: TestClient, **params: str) -> list[int]:
+    """Ids de contrato del listado del empleado 1 con los parámetros dados."""
+    respuesta = client.get("/empleados/1/contratos", params=params)
+    assert respuesta.status_code == 200
+    return [c["id_contrato"] for c in respuesta.json()]
+
+
+def test_frontera_vencido_termina_hoy_es_vigente(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # CA-61
+    fijar_hoy(monkeypatch, date(2030, 6, 15))
+    preparar_frontera(client)
+    assert ids_contratos(client, vencidos="true") == [2]
+    assert ids_contratos(client, vencidos="false") == [1, 3, 4]
+    assert ids_contratos(client) == [1, 2, 3, 4]
+
+
+def test_frontera_vencido_dos_dias_despues(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # CA-62
+    fijar_hoy(monkeypatch, date(2030, 6, 17))
+    preparar_frontera(client)
+    assert ids_contratos(client, vencidos="true") == [1, 2, 3]
+    assert ids_contratos(client, vencidos="false") == [4]

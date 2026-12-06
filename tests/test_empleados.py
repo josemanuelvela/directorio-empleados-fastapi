@@ -1,6 +1,7 @@
 """Tests de los endpoints de /empleados y de su persistencia."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -427,3 +428,198 @@ def test_ids_continuan_desde_el_maximo_cargado(ruta_datos: Path) -> None:
     with TestClient(app) as client:
         assert crear_empleado(client)["id"] == 6
         assert crear_contrato(client, 1)["id_contrato"] == 5
+
+
+# ---------- Ronda 2: concurrencia, guardado atómico y valores no finitos ----------
+
+CABECERA_JSON = {"Content-Type": "application/json"}
+EMPLEADO_TEXTO = '{"nombre": "Ana", "email": "ana@empresa.com", "cargo": "analista"}'
+
+
+def _rechaza_constante(constante: str) -> None:
+    """Falla si la respuesta contiene NaN o infinitos (no es JSON estándar)."""
+    raise AssertionError(f"JSON no estándar: {constante}")
+
+
+def json_estandar(respuesta: Any) -> Any:
+    """Parsea la respuesta rechazando NaN e infinitos."""
+    return json.loads(respuesta.text, parse_constant=_rechaza_constante)
+
+
+def enviar_texto(client: TestClient, metodo: str, url: str, texto: str) -> Any:
+    """Envía un cuerpo JSON como texto (admite NaN e infinitos)."""
+    return client.request(metodo, url, content=texto, headers=CABECERA_JSON)
+
+
+def comprobar_422_estandar(respuesta: Any) -> list[dict[str, Any]]:
+    """Comprueba 422, JSON estándar y errores con type, loc, msg e input."""
+    assert respuesta.status_code == 422
+    cuerpo = json_estandar(respuesta)
+    errores = cuerpo["detail"]
+    assert isinstance(errores, list)
+    assert errores
+    for error in errores:
+        assert {"type", "loc", "msg", "input"} <= set(error)
+    return errores
+
+
+def leer_fichero_valido() -> dict[str, Any]:
+    """Lee el fichero de datos y falla con una aserción si no es JSON válido."""
+    try:
+        return leer_fichero()
+    except json.JSONDecodeError as error:
+        raise AssertionError(
+            f"El fichero de datos no es JSON válido: {error}"
+        ) from error
+
+
+def test_altas_concurrentes_ids_unicos(client: TestClient) -> None:
+    # CA-53
+    cuerpo = {"nombre": "Ana", "email": "ana@empresa.com", "cargo": "analista"}
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        respuestas = list(
+            pool.map(lambda _: client.post("/empleados", json=cuerpo), range(20))
+        )
+    assert [r.status_code for r in respuestas] == [201] * 20
+    assert {r.json()["id"] for r in respuestas} == set(range(1, 21))
+    listado = client.get("/empleados")
+    assert listado.status_code == 200
+    assert [e["id"] for e in listado.json()] == list(range(1, 21))
+    assert len(leer_fichero_valido()["empleados"]) == 20
+
+
+def test_guardar_se_llama_con_el_cerrojo_adquirido(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # CA-55
+    original = storage.guardar
+    estados: list[bool] = []
+
+    def espia() -> None:
+        estados.append(hasattr(storage, "cerrojo") and storage.cerrojo.locked())
+        original()
+
+    monkeypatch.setattr(storage, "guardar", espia)
+    contrato = {
+        "fecha_inicio": "2024-01-01",
+        "fecha_fin": "2024-12-31",
+        "salario_anual": 30000.0,
+        "tipo": "temporal",
+    }
+    datos = {"nombre": "Ana", "email": "ana@empresa.com", "cargo": "analista"}
+    assert client.post("/empleados", json=datos).status_code == 201
+    assert client.put("/empleados/1", json=datos).status_code == 200
+    assert client.post("/empleados/1/contratos", json=contrato).status_code == 201
+    assert client.delete("/empleados/1").status_code == 200
+    assert estados == [True, True, True, True]
+    assert hasattr(storage, "cerrojo")
+    assert storage.cerrojo.locked() is False
+
+
+def test_guardado_atomico_usa_temporal_y_os_replace(
+    client: TestClient, ruta_datos: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # CA-56
+    assert hasattr(storage, "os")
+    original = storage.os.replace
+    llamadas: list[tuple[Path, Path]] = []
+
+    def espia(origen: Any, destino: Any) -> None:
+        llamadas.append((Path(origen), Path(destino)))
+        original(origen, destino)
+
+    monkeypatch.setattr(storage.os, "replace", espia)
+    crear_empleado(client)
+    assert len(llamadas) == 1
+    origen, destino = llamadas[0]
+    assert destino == ruta_datos
+    assert origen != ruta_datos
+    assert origen.parent == ruta_datos.parent
+    assert [p.name for p in ruta_datos.parent.iterdir()] == ["empleados.json"]
+
+
+def test_fallo_al_guardar_conserva_fichero_y_sin_temporales(
+    client: TestClient, ruta_datos: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # CA-57
+    assert hasattr(storage, "os")
+    crear_empleado(client)
+    antes = ruta_datos.read_bytes()
+
+    def falla(origen: Any, destino: Any) -> None:
+        raise OSError("disco lleno")
+
+    monkeypatch.setattr(storage.os, "replace", falla)
+    with pytest.raises(OSError):
+        client.post(
+            "/empleados",
+            json={"nombre": "Luis", "email": "luis@empresa.com", "cargo": "soporte"},
+        )
+    assert ruta_datos.read_bytes() == antes
+    assert len(json.loads(antes)["empleados"]) == 1
+    assert [p.name for p in ruta_datos.parent.iterdir()] == ["empleados.json"]
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        '{"nombre": NaN, "email": "ana@empresa.com", "cargo": "analista"}',
+        '{"nombre": "Ana", "email": Infinity, "cargo": -Infinity}',
+        '{"nombre": NaN}',
+    ],
+    ids=["nombre-nan", "email-y-cargo-infinitos", "faltan-campos"],
+)
+def test_alta_con_valores_no_finitos_da_422(
+    client_sin_excepciones: TestClient, texto: str
+) -> None:
+    # CA-59
+    respuesta = enviar_texto(client_sin_excepciones, "POST", "/empleados", texto)
+    comprobar_422_estandar(respuesta)
+
+
+def test_alta_nombre_nan_input_como_texto(client_sin_excepciones: TestClient) -> None:
+    # CA-59
+    texto = '{"nombre": NaN, "email": "ana@empresa.com", "cargo": "analista"}'
+    respuesta = enviar_texto(client_sin_excepciones, "POST", "/empleados", texto)
+    errores = comprobar_422_estandar(respuesta)
+    error = next(e for e in errores if e["loc"] == ["body", "nombre"])
+    assert error["input"] == "NaN"
+
+
+def test_alta_faltan_campos_input_con_nan_como_texto(
+    client_sin_excepciones: TestClient,
+) -> None:
+    # CA-59
+    respuesta = enviar_texto(
+        client_sin_excepciones, "POST", "/empleados", '{"nombre": NaN}'
+    )
+    errores = comprobar_422_estandar(respuesta)
+    faltan = [e for e in errores if e["type"] == "missing"]
+    assert {tuple(e["loc"]) for e in faltan} == {("body", "email"), ("body", "cargo")}
+    assert all(e["input"] == {"nombre": "NaN"} for e in faltan)
+
+
+def test_put_con_cargo_nan_da_422(client_sin_excepciones: TestClient) -> None:
+    # CA-59
+    crear_empleado(client_sin_excepciones)
+    texto = '{"nombre": "Ana", "email": "ana@empresa.com", "cargo": NaN}'
+    respuesta = enviar_texto(client_sin_excepciones, "PUT", "/empleados/1", texto)
+    comprobar_422_estandar(respuesta)
+
+
+@pytest.mark.parametrize("salario", ["NaN", "Infinity"])
+def test_fichero_con_salario_no_finito_es_corrupto(
+    ruta_datos: Path, salario: str
+) -> None:
+    # CA-60
+    contenido = (
+        '{"empleados": [{"id": 1, "nombre": "Ana", "email": "ana@empresa.com", '
+        '"cargo": "analista", "activo": true}], "contratos": [{"id_contrato": 1, '
+        '"id_empleado": 1, "fecha_inicio": "2024-01-01", "fecha_fin": null, '
+        f'"salario_anual": {salario}, "tipo": "temporal"}}]}}'
+    )
+    ruta_datos.write_text(contenido, encoding="utf-8")
+    with pytest.raises(ValueError):
+        with TestClient(app):
+            pass
+    assert ruta_datos.read_text(encoding="utf-8") == contenido

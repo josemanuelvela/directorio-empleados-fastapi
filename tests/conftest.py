@@ -23,3 +23,10 @@ def client(ruta_datos: Path) -> Iterator[TestClient]:
     """Cliente con lifespan ejecutado sobre el fichero temporal."""
     with TestClient(app) as client:
         yield client
+
+
+@pytest.fixture
+def client_sin_excepciones(ruta_datos: Path) -> Iterator[TestClient]:
+    """Cliente que devuelve un 500 en vez de relanzar las excepciones del servidor."""
+    with TestClient(app, raise_server_exceptions=False) as client:
+        yield client
