@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -15,7 +16,14 @@ RUTA_DATOS = Path(__file__).resolve().parent / "db" / "empleados.json"
 empleados: list[Empleado] = []
 contratos: list[Contrato] = []
 
+INTENTOS_REEMPLAZO = 5
+
 cerrojo = threading.Lock()
+
+
+def pausa(segundos: float) -> None:
+    """Espera el tiempo indicado entre dos intentos de sustitución del fichero."""
+    time.sleep(segundos)
 
 
 def cargar() -> None:
@@ -61,7 +69,14 @@ def guardar() -> None:
             ruta_temporal.unlink(missing_ok=True)
             raise
     try:
-        os.replace(ruta_temporal, RUTA_DATOS)
+        for intento in range(1, INTENTOS_REEMPLAZO + 1):
+            try:
+                os.replace(ruta_temporal, RUTA_DATOS)
+                return
+            except PermissionError:
+                if intento == INTENTOS_REEMPLAZO:
+                    raise
+                pausa(0.05 * intento)
     except BaseException:
         ruta_temporal.unlink(missing_ok=True)
         raise
