@@ -426,8 +426,14 @@ Estos cuerpos se envían como texto (§7), porque `NaN` e `Infinity` no son JSON
     `{"nombre": "Ana", "email": "ana@empresa.com", "cargo": NaN}`;
   - con el empleado 1 activo, `POST /empleados/1/contratos` con un contrato válido salvo
     `"fecha_inicio": NaN`; salvo `"fecha_fin": Infinity`; y salvo `"tipo": -Infinity`.
-- **CA-60**. Con un fichero previo válido salvo un contrato con `"salario_anual": NaN`, entrar en
-  `with TestClient(app)` lanza `ValueError` y el contenido del fichero no cambia.
+- **CA-60**. Dos casos, cada uno con un fichero previo `app/db/empleados.json` válido salvo un
+  contrato cuyo `salario_anual` está escrito en el fichero como:
+  - `NaN`;
+  - `Infinity`.
+
+  En los dos casos, entrar en `with TestClient(app)` lanza `ValueError` y el contenido del fichero
+  no cambia. (Motivo de los dos casos: antes de T-12 el `NaN` ya se rechaza por `gt=0`, pero
+  `Infinity` se carga sin error; solo este segundo caso falla hasta que se exige un valor finito.)
 
 ### Frontera de «vencido» con el día fijado (D33)
 
@@ -529,7 +535,7 @@ contenido (en N-14 añade una comprobación a la decisión).
 | N-10 | Si `guardar()` falla (por ejemplo, disco lleno), el cambio ya está hecho en memoria. | ¿Se deshace el cambio en memoria? ¿Qué responde la API? | No se deshace; la excepción se propaga y FastAPI responde 500. No es una entrada del cliente, así que no contradice la D32. Deshacerlo queda fuera de alcance. (§9, CA-57) | Resuelta. Decisión del humano: se confirma la suposición. |
 | N-11 | D33 deja al arquitecto el punto que sustituyen los tests. | ¿Qué se sustituye para fijar el día? | La función pública `hoy() -> date` de `app/routers/contratos.py`, a la que el endpoint llama en cada petición. Sin dependencias nuevas (no se usa `freezegun`). (§6.15, §7) | Resuelta. Decisión del humano: se confirma la suposición. |
 | N-12 | Nombre y limpieza del fichero temporal del guardado atómico. | ¿Nombre fijo o único? ¿Se borra si falla? | Nombre libre en la misma carpeta, distinto de `RUTA_DATOS`; si algo falla antes de `os.replace`, se borra y se relanza la excepción. (§6.13, CA-56, CA-57) | Resuelta. Decisión del humano: se confirma la suposición. |
-| N-13 | Los tests de concurrencia con hilos (CA-53, CA-54) pueden pasar por casualidad aunque no haya cerrojo: no son deterministas. | ¿Basta con ellos? | Se complementan con CA-55, que comprueba de forma determinista que cada `guardar()` se ejecuta con el cerrojo adquirido. Se supone que `TestClient` admite peticiones simultáneas desde varios hilos. | Resuelta. Decisión del humano: se confirma la suposición. |
+| N-13 | Los tests de concurrencia con hilos (CA-53, CA-54) pueden pasar por casualidad aunque no haya cerrojo: no son deterministas. | ¿Basta con ellos? | Se complementan con CA-55, que comprueba de forma determinista que cada `guardar()` se ejecuta con el cerrojo adquirido. Se supone que `TestClient` admite peticiones simultáneas desde varios hilos. | Resuelta. Decisión del humano: se confirma la suposición. Además, se acepta que CA-53 y CA-54 puedan pasar por azar antes de la corrección (T-14), porque CA-55 cubre el cerrojo de forma determinista. |
 | N-14 | D31 cita `1e999`; un entero JSON enorme (por ejemplo, `1` seguido de 400 ceros) en `salario_anual` también desborda un `float`. | ¿Necesita un CA propio? | No: lo cubre la regla general de §6.14 (422, nunca 500); no se añade CA. | Resuelta. Decisión del humano: se confirma la suposición. Se ha comprobado que un entero que no cabe en un float ya da 422 (error float_type de Pydantic) con respuesta JSON válida, por lo que no necesita CA propio. |
 
 ## 11. Trazabilidad con la rúbrica
