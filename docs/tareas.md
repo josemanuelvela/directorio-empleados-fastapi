@@ -91,3 +91,64 @@ completa (y, si procede, en las que aportan una parte).
   `uv run --no-sync python -m mypy app`, `uv run --no-sync ruff check .` y
   `uv run --no-sync ruff format --check .` no dan errores, y los tests no han creado
   `app/db/empleados.json`.
+
+---
+
+## Ronda de cambios D30 a D33
+
+Las tareas T-01 a T-10 ya están implementadas y no se modifican. Estas tareas aplican las decisiones
+D30 a D33 (la D30 sustituye a la D27) sobre el código existente.
+
+## T-11. Errores 422 sin valores no finitos (D32)
+
+- **Qué**: registrar en `app/main.py` un manejador de `RequestValidationError` que devuelva 422 con
+  `{"detail": [...]}` como FastAPI, pasando a texto (`"NaN"`, `"Infinity"`, `"-Infinity"`) y de forma
+  recursiva cada `float` no finito de los errores (§6.14).
+- **Ficheros**: `app/main.py`.
+- **Criterios**: CA-59; base de CA-58 (se completa en T-12).
+- **Hecho cuando**: los tests de CA-59 pasan y los existentes siguen en verde.
+
+## T-12. `salario_anual` finito (D31)
+
+- **Qué**: exigir en `ContratoCrear` que `salario_anual` sea finito (`allow_inf_nan=False`, además de
+  `gt=0`), lo que también hace corrupto un fichero con un salario no finito.
+- **Ficheros**: `app/models.py`.
+- **Criterios**: CA-58 (con T-11), CA-60.
+- **Hecho cuando**: los tests de esos CA pasan y los existentes siguen en verde.
+
+## T-13. Guardado atómico (D30)
+
+- **Qué**: cambiar `guardar()` para que escriba en un fichero temporal de la misma carpeta que
+  `RUTA_DATOS` y lo sustituya con `os.replace`, borrando el temporal y relanzando la excepción si algo
+  falla (§6.13).
+- **Ficheros**: `app/storage.py`.
+- **Criterios**: CA-56, CA-57.
+- **Hecho cuando**: los tests de esos CA pasan y los de persistencia (CA-47 a CA-52) siguen en verde.
+
+## T-14. Exclusión mutua en las escrituras (D30)
+
+- **Qué**: definir `cerrojo = threading.Lock()` en `app/storage.py` y envolver en
+  `with storage.cerrojo:` todo el trabajo de las 4 escrituras (búsqueda del empleado, cálculo del id,
+  cambio en memoria y `storage.guardar()`), llamando siempre a través del módulo `storage` (§6.13, §7).
+- **Ficheros**: `app/storage.py`, `app/routers/empleados.py`, `app/routers/contratos.py`.
+- **Criterios**: CA-53, CA-54, CA-55.
+- **Hecho cuando**: los tests de esos CA pasan y los existentes siguen en verde.
+
+## T-15. Día de hoy sustituible (D33)
+
+- **Qué**: añadir a `app/routers/contratos.py` la función pública `hoy() -> date` (devuelve
+  `date.today()`) y usarla en cada petición de `GET /empleados/{id}/contratos` (§6.15).
+- **Ficheros**: `app/routers/contratos.py`.
+- **Criterios**: CA-61, CA-62.
+- **Hecho cuando**: los tests de esos CA pasan y CA-40 a CA-42 siguen en verde.
+
+## T-16. Cierre de calidad de la ronda D30 a D33
+
+- **Qué**: comprobar el conjunto tras T-11 a T-15: docstrings, tipos completos y sin avisos.
+- **Ficheros**: `app/main.py`, `app/models.py`, `app/storage.py`, `app/routers/*.py` (solo si hace
+  falta ajustar).
+- **Criterios**: todos los CA-01 a CA-62.
+- **Hecho cuando**: `uv run --no-sync python -m pytest -q` está al 100 % en verde,
+  `uv run --no-sync python -m mypy app`, `uv run --no-sync ruff check .` y
+  `uv run --no-sync ruff format --check .` no dan errores, `pyproject.toml` no ha cambiado (sin
+  dependencias nuevas) y los tests no han creado `app/db/empleados.json` ni temporales en `app/db/`.

@@ -53,7 +53,7 @@ La salida de un empleado **no** incluye sus contratos.
 |---|---|---|---|---|
 | `fecha_inicio` | `date` | Sí | — | Fecha ISO válida; si no, 422. Puede ser futura. |
 | `fecha_fin` | `date \| None` | No | `None` | `None` significa «sin fecha de fin». Si viene informada, debe ser **igual o posterior** a `fecha_inicio`; si no, 422. |
-| `salario_anual` | `float` | Sí | — | Estrictamente mayor que 0 (`gt=0`); si no, 422. Se aceptan enteros JSON (`30000`), que se devuelven como número. |
+| `salario_anual` | `float` | Sí | — | Estrictamente mayor que 0 (`gt=0`) y **finito** (`allow_inf_nan=False`, D31): `NaN`, `Infinity`, `-Infinity` y los valores que desbordan, como `1e999`, dan 422. Si no se cumple cualquiera de las dos reglas, 422. Se aceptan enteros JSON (`30000`), que se devuelven como número. |
 | `tipo` | `TipoContrato` (enum) | Sí | — | Uno de los valores exactos del enum `TipoContrato`; cualquier otro da 422. |
 
 `id_empleado` **no** va en el cuerpo: se toma de la ruta. `id_contrato` tampoco: lo asigna el
@@ -98,7 +98,9 @@ Son exactamente estos siete. El `{id}` de la ruta es el `id` del empleado y se d
 Formato de los errores:
 
 - **404** y **409**: `{"detail": "<mensaje exacto>"}`, lanzados con `HTTPException`.
-- **422**: el cuerpo por defecto de FastAPI (`{"detail": [...]}`); los tests solo comprueban el código.
+- **422**: el cuerpo por defecto de FastAPI (`{"detail": [...]}`), con la única adaptación de §6.14
+  para los valores no finitos (D32). Los tests comprueban el código y, solo en CA-58 y CA-59, la
+  forma de `detail`.
 
 Los listados devuelven una **lista JSON directa** (`[...]`), sin envoltorio ni paginación.
 
@@ -126,7 +128,8 @@ Los endpoints 1 a 5 van en `app/routers/empleados.py` y los 6 y 7 en `app/router
 7. **Orden de comprobaciones en `POST /empleados/{id}/contratos`.** Primero la validación de
    FastAPI (ruta y cuerpo: 422), después la existencia del empleado (404) y por último si está de
    baja (409).
-8. **Vencido.** Un contrato está vencido si tiene `fecha_fin` y `fecha_fin < date.today()`. Un
+8. **Vencido.** Un contrato está vencido si tiene `fecha_fin` y `fecha_fin < date.today()`, donde
+   el día de hoy se obtiene con `hoy()` (§6.15). Un
    contrato que termina hoy sigue vigente hoy; uno sin `fecha_fin` nunca vence.
 9. **Filtro `vencidos`.** Opcional. Sin parámetro: todos los contratos del empleado;
    `vencidos=true`: solo los vencidos; `vencidos=false`: solo los no vencidos.
@@ -143,9 +146,46 @@ Los endpoints 1 a 5 van en `app/routers/empleados.py` y los 6 y 7 en `app/router
       `"Fichero de datos corrupto"` e incluye la ruta, y **no modifica el fichero**.
     - `guardar()` se llama tras cada operación que cambia datos (`POST` y `PUT` de empleados,
       `DELETE`, `POST` de contratos). Crea la carpeta `app/db/` si no existe y escribe el fichero
-      completo (escritura directa, no atómica) en UTF-8, con `indent=2` y `ensure_ascii=False`,
+      completo de forma **atómica** (§6.13, D30) en UTF-8, con `indent=2` y `ensure_ascii=False`,
       serializando con `model_dump(mode="json")` (fechas ISO, `fecha_fin` sin valor como `null`).
     - Las operaciones de solo lectura (`GET`) no escriben el fichero.
+    - Un contrato guardado con `salario_anual` no finito (por ejemplo, `NaN` escrito a mano en el
+      fichero) no cumple el modelo de salida: el fichero se considera corrupto (D31).
+13. **Concurrencia y guardado atómico (D30).** Ninguna combinación de peticiones simultáneas puede
+    corromper `empleados.json` ni repetir ids.
+    - `app/storage.py` define un cerrojo de módulo, `cerrojo = threading.Lock()`.
+    - Cada operación de escritura (`POST /empleados`, `PUT /empleados/{id}`,
+      `DELETE /empleados/{id}` y `POST /empleados/{id}/contratos`) ejecuta **dentro de
+      `with storage.cerrojo:`** todo su trabajo sobre los datos: la búsqueda del empleado (y, por
+      tanto, el 404 o el 409), el cálculo del siguiente id, el cambio en memoria y la llamada a
+      `storage.guardar()`. Así dos altas simultáneas no pueden calcular el mismo id, y un `DELETE`
+      no puede colarse entre la comprobación de `activo` y el registro de un contrato.
+    - `guardar()` **no** adquiere el cerrojo (lo tiene ya quien la llama; `threading.Lock` no es
+      reentrante). `cargar()` tampoco: solo se ejecuta al arrancar.
+    - Los endpoints siguen siendo funciones síncronas (`def`), que FastAPI ejecuta en hilos; por eso
+      el cerrojo es de `threading`. Las lecturas (`GET`) no necesitan el cerrojo.
+    - **Guardado atómico**: `guardar()` escribe el JSON completo en un **fichero temporal de la misma
+      carpeta** que `RUTA_DATOS` (nombre libre, distinto de `RUTA_DATOS`; por ejemplo, con
+      `tempfile.NamedTemporaryFile(dir=RUTA_DATOS.parent, delete=False)`), lo cierra y lo sustituye
+      por `RUTA_DATOS` con `os.replace(temporal, RUTA_DATOS)`. Si algo falla antes de la sustitución,
+      borra el temporal y relanza la excepción: `RUTA_DATOS` queda con su contenido anterior y en la
+      carpeta no quedan temporales. Sin dependencias nuevas (solo biblioteca estándar).
+14. **Valores no finitos en la entrada (D31, D32).** Ninguna entrada del cliente puede provocar un
+    **500**.
+    - `salario_anual` debe ser finito (§3.2): `NaN`, `Infinity`, `-Infinity` o `1e999` dan 422.
+    - Un `NaN` o un infinito en **cualquier** campo del cuerpo (también en campos de texto, enum o
+      fecha, y también cuando el error es por otro motivo, como un campo que falta) da **422**.
+    - Como el JSON estándar no admite `NaN` ni `Infinity`, la app registra en `app/main.py` un
+      manejador de `RequestValidationError` que devuelve **422** con el formato habitual
+      `{"detail": [...]}` (cada error con `type`, `loc`, `msg` e `input`, como FastAPI), pero
+      sustituyendo, de forma recursiva en cualquier parte de los errores (también dentro de
+      diccionarios y listas de `input`), cada `float` no finito por su texto: `NaN` → `"NaN"`,
+      infinito positivo → `"Infinity"`, infinito negativo → `"-Infinity"`. El resto del contenido no
+      cambia. La respuesta es JSON estándar.
+15. **Día de hoy sustituible (D33).** `app/routers/contratos.py` define la función pública
+    `hoy() -> date`, que devuelve `date.today()`. `GET /empleados/{id}/contratos` obtiene el día de
+    hoy llamando a `hoy()` en cada petición (nunca `date.today()` directamente ni un valor calculado
+    al importar), de modo que los tests pueden fijar el día sustituyendo esa función.
 
 ## 7. Contrato para los tests
 
@@ -184,6 +224,28 @@ Lo que el tester necesita para aislar cada test:
   (`pytest.raises(ValueError)`).
 - Los tests usan emails en minúsculas con dominio realista (por ejemplo, `ana@empresa.com`) y, para
   el filtro de vencidos, fechas fijas lejanas (`2000-…` vencido, `2999-…` vigente).
+- **Día de hoy fijo (D33).** Para probar la frontera de «vencido», los tests sustituyen la función
+  `hoy()` del router de contratos:
+
+  ```python
+  from app.routers import contratos as rutas_contratos
+  monkeypatch.setattr(rutas_contratos, "hoy", lambda: date(2030, 6, 15))
+  ```
+- **Exclusión mutua (D30).** `app/storage.py` define `cerrojo = threading.Lock()`. Los routers usan
+  `storage.cerrojo` y llaman a `storage.guardar()` **a través del módulo** (nunca
+  `from app.storage import guardar` ni `cerrojo`), así que un test puede sustituir
+  `storage.guardar` por un espía con `monkeypatch.setattr(storage, "guardar", espia)` y comprobar
+  dentro de él `storage.cerrojo.locked()`.
+- **Guardado atómico (D30).** `app/storage.py` hace `import os` y sustituye el fichero llamando a
+  `os.replace(...)`, así que un test puede espiarlo o hacerlo fallar con
+  `monkeypatch.setattr(storage.os, "replace", ...)`. Los argumentos pueden ser `str` o `Path`.
+- **Concurrencia.** Los tests de concurrencia lanzan las peticiones desde varios hilos con el mismo
+  cliente (`concurrent.futures.ThreadPoolExecutor`), dentro de un único `with TestClient(app)`.
+- **Cuerpos con `NaN` o infinitos (D31, D32).** `httpx` puede negarse a serializar `NaN` con
+  `json=`, así que esos tests envían el cuerpo como texto:
+  `client.post(url, content='{"salario_anual": NaN, ...}', headers={"Content-Type": "application/json"})`.
+  Para comprobar que la respuesta es JSON estándar, la parsean con
+  `json.loads(respuesta.text, parse_constant=...)`, donde `parse_constant` lanza una excepción.
 
 ## 8. Criterios de aceptación
 
@@ -320,6 +382,66 @@ A (`fecha_fin` `"2000-12-31"`, vencido), B (`fecha_fin` `"2999-12-31"`, vigente)
   (del empleado 1, activo): `POST /empleados` válido → `id` = 6; `POST /empleados/1/contratos`
   válido → `id_contrato` = 5.
 
+### Concurrencia y guardado atómico (D30)
+
+- **CA-53**. 20 `POST /empleados` válidos lanzados a la vez desde 20 hilos → todos **201**; los `id`
+  devueltos son exactamente `{1, 2, …, 20}`, sin repetidos. Después, `GET /empleados` → **200** con
+  20 empleados e `id` en orden `[1, …, 20]`, y el fichero `RUTA_DATOS` es JSON válido con 20
+  empleados.
+- **CA-54**. Con el empleado 1 activo, 20 `POST /empleados/1/contratos` válidos lanzados a la vez
+  desde 20 hilos → todos **201**; los `id_contrato` son exactamente `{1, 2, …, 20}`. Después,
+  `GET /empleados/1/contratos` → 20 contratos, y el fichero es JSON válido con 20 contratos.
+- **CA-55**. Exclusión mutua: con `storage.guardar` sustituido por un espía que anota
+  `storage.cerrojo.locked()` y llama al `guardar` original, se hacen `POST /empleados` (**201**),
+  `PUT /empleados/1` (**200**), `POST /empleados/1/contratos` (**201**) y `DELETE /empleados/1`
+  (**200**) → el espía se ha llamado 4 veces y las 4 con el cerrojo adquirido (`True`). Al terminar,
+  `storage.cerrojo.locked()` es `False`.
+- **CA-56**. Guardado atómico: con `storage.os.replace` sustituido por un espía que anota sus
+  argumentos y llama al original, `POST /empleados` válido → **201**; el espía se ha llamado una
+  vez, con destino igual a `RUTA_DATOS` y origen distinto de `RUTA_DATOS` y en su misma carpeta.
+  Después, la carpeta de `RUTA_DATOS` contiene solo `empleados.json`.
+- **CA-57**. Fallo durante el guardado: tras un `POST /empleados` válido (el fichero queda con 1
+  empleado), se sustituye `storage.os.replace` por una función que lanza `OSError` y se hace un
+  segundo `POST /empleados` válido → el `TestClient` (que por defecto relanza las excepciones del
+  servidor) propaga `OSError`; el contenido de `RUTA_DATOS` es
+  byte a byte el anterior (1 empleado) y la carpeta contiene solo `empleados.json`.
+
+### Valores no finitos en la entrada (D31, D32)
+
+Estos cuerpos se envían como texto (§7), porque `NaN` e `Infinity` no son JSON estándar.
+
+- **CA-58**. Con el empleado 1 activo, `POST /empleados/1/contratos` con un contrato válido salvo
+  `salario_anual` igual a `NaN`, `Infinity`, `-Infinity` y `1e999` (cuatro peticiones) → **422**
+  cada una. Cada respuesta es JSON estándar y su `detail` es una lista con un error cuyo `loc` es
+  `["body", "salario_anual"]`; en el caso `NaN`, su `input` es `"NaN"`, y en los casos `Infinity`
+  y `1e999`, `"Infinity"`. Después, `GET /empleados/1/contratos` → `[]`.
+- **CA-59**. Ninguna de estas peticiones da 500: todas → **422**, con respuesta JSON estándar y
+  `detail` una lista no vacía cuyos elementos tienen `type`, `loc`, `msg` e `input`:
+  - `POST /empleados` con `{"nombre": NaN, "email": "ana@empresa.com", "cargo": "analista"}` (el
+    error con `loc` `["body", "nombre"]` tiene `input` = `"NaN"`);
+  - `POST /empleados` con `{"nombre": "Ana", "email": Infinity, "cargo": -Infinity}`;
+  - `POST /empleados` con `{"nombre": NaN}` (faltan campos; el `input` de esos errores es
+    `{"nombre": "NaN"}`);
+  - con el empleado 1 dado de alta, `PUT /empleados/1` con
+    `{"nombre": "Ana", "email": "ana@empresa.com", "cargo": NaN}`;
+  - con el empleado 1 activo, `POST /empleados/1/contratos` con un contrato válido salvo
+    `"fecha_inicio": NaN`; salvo `"fecha_fin": Infinity`; y salvo `"tipo": -Infinity`.
+- **CA-60**. Con un fichero previo válido salvo un contrato con `"salario_anual": NaN`, entrar en
+  `with TestClient(app)` lanza `ValueError` y el contenido del fichero no cambia.
+
+### Frontera de «vencido» con el día fijado (D33)
+
+Datos de partida para CA-61 y CA-62: empleado 1 activo con cuatro contratos, todos con
+`fecha_inicio` `"2030-01-01"`, en este orden: A (`fecha_fin` `"2030-06-15"`), B (`fecha_fin`
+`"2030-06-14"`), C (`fecha_fin` `"2030-06-16"`) y D (sin `fecha_fin`). El día de hoy se fija
+sustituyendo `hoy()` (§7), sin depender de la fecha real.
+
+- **CA-61**. Con `hoy()` fijado a `2030-06-15`: `GET /empleados/1/contratos?vencidos=true` →
+  **200** y solo B (terminó ayer); `?vencidos=false` → **200** y A (termina hoy), C y D, en ese
+  orden; sin parámetro → los cuatro.
+- **CA-62**. Con `hoy()` fijado a `2030-06-17`: `?vencidos=true` → **200** y A, B y C;
+  `?vencidos=false` → **200** y solo D.
+
 ## 9. Fuera de alcance
 
 No se implementa ahora, aunque parezca útil:
@@ -332,7 +454,9 @@ No se implementa ahora, aunque parezca útil:
 - Actualización parcial (`PATCH`).
 - Incluir los contratos en el detalle del empleado.
 - Paginación, ordenación configurable u otros filtros.
-- Escritura atómica del JSON, bloqueo de concurrencia o base de datos.
+- Base de datos, y exclusión mutua entre **varios procesos** (por ejemplo, varios workers de
+  uvicorn): el cerrojo de §6.13 protege las peticiones de un único proceso.
+- Deshacer el cambio en memoria si `guardar()` falla (duda N-10).
 - Autenticación y autorización.
 - Cualquier endpoint distinto de los siete de la sección 5.
 
@@ -370,14 +494,18 @@ Todas están aplicadas en esta spec.
 | 24 | Mayúsculas del email | Se acepta la normalización de `EmailStr`; los tests usan minúsculas. | §3.1, §7 |
 | 25 | ¿`nombre` con solo espacios? | No: se recorta; si queda vacío, 422. Límite de 100 tras recortar. | §3.1, CA-05, CA-06 |
 | 26 | ¿`fecha_inicio` futura? | Sí. | §3.2, CA-39 |
-| 27 | ¿Guardado atómico? | No; escritura directa. Atómica fuera de alcance. | §6.12, §9 |
+| 27 | ¿Guardado atómico? | **Sustituida por la D30.** (Decía: no; escritura directa; atómica fuera de alcance.) Ya no se aplica. | Ver D30 |
 | 28 | Ids no válidos en la ruta | No numérico 422; número inexistente (incluidos 0 y negativos) 404. | §6.11, CA-18, CA-19 |
 | 29 | Todo lo no previsto | Comportamiento por defecto de FastAPI y Pydantic v2 (`null`, campos desconocidos ignorados, fechas ISO). | §3, §5 |
+| 30 | ¿Escrituras concurrentes? (sustituye a la D27) | Ninguna combinación de peticiones simultáneas puede corromper el JSON ni repetir ids: cada escritura (cambio en memoria y guardado) en exclusión mutua (`storage.cerrojo`), y guardado atómico (temporal en la misma carpeta + `os.replace`). Sin dependencias nuevas. Se quitan de «Fuera de alcance» la escritura atómica y el bloqueo de concurrencia. | §6.12, §6.13, §7, §9, CA-53 a CA-57 |
+| 31 | ¿Números no finitos? | `salario_anual` finito: `NaN`, `Infinity`, `-Infinity` y desbordes como `1e999` dan 422. | §3.2, §6.14, CA-58, CA-60 |
+| 32 | ¿Errores 500 por la entrada? | Ninguna entrada del cliente provoca 500: `NaN` o infinito en cualquier campo del cuerpo da 422 con el formato habitual de `detail` (manejador de `RequestValidationError` que pasa los no finitos a texto). | §5, §6.14, §7, CA-58, CA-59 |
+| 33 | ¿Test de la frontera de «vencido»? | Tests que fijan el día de hoy sin depender de la fecha real: termina hoy = no vencido; terminó ayer = vencido. Punto sustituible: la función `hoy()` de `app/routers/contratos.py`. | §6.8, §6.15, §7, CA-61, CA-62 |
 
 ### 10.2. Dudas nuevas del arquitecto (resueltas por el humano tras revisar la spec)
 
 Todas están resueltas: el humano ha confirmado cada suposición tal como estaba, sin cambios de
-contenido. Se numeran `N-xx` para no confundirlas con las 29 decisiones de la sección 10.1.
+contenido. Se numeran `N-xx` para no confundirlas con las decisiones de la sección 10.1.
 
 | ID | Duda | Pregunta al humano | Suposición | Estado y decisión |
 |---|---|---|---|---|
@@ -389,15 +517,29 @@ contenido. Se numeran `N-xx` para no confundirlas con las 29 decisiones de la se
 | N-06 | `requirements.txt` no existe todavía y el README explica la instalación con pip. | ¿Se genera al final? | Sí, lo genera el humano en la entrega con `uv export` (paso 6 de `docs/flujo.md`). El README lo indica. | Resuelta. Decisión del humano: se confirma la suposición. |
 | N-07 | Dependencias y reglas de Ruff. | ¿Falta alguna? | No se echa en falta ninguna: `fastapi[standard]` incluye `email-validator` (para `EmailStr`) y `httpx` va en el grupo `dev`. Opcionalmente, el plugin `pydantic.mypy` daría un tipado más preciso de los modelos, pero no es necesario y no se añade. | Resuelta. Decisión del humano: se confirma la suposición. |
 
+### 10.3. Dudas nuevas de la ronda D30 a D33 (pendientes de revisión humana)
+
+Mientras el humano no decida, se aplica la suposición indicada (la opción más simple).
+
+| ID | Duda | Pregunta al humano | Suposición | Estado |
+|---|---|---|---|---|
+| N-08 | D32 pide «el formato habitual de `detail`», pero un `NaN` en `input` no es JSON estándar. | ¿Cómo se representan los valores no finitos dentro de los errores 422? | Como texto: `"NaN"`, `"Infinity"`, `"-Infinity"`, sustituidos de forma recursiva en todo el error; el resto del error, igual que FastAPI. (§6.14, CA-58, CA-59) | Abierta |
+| N-09 | D30 no dice cómo se implementa la exclusión mutua ni si las lecturas la usan. | ¿Qué cerrojo, dónde, y lo usan los `GET`? | `storage.cerrojo = threading.Lock()`; lo adquieren solo las 4 escrituras, incluida la búsqueda del empleado; `guardar()` no lo adquiere; los `GET` no lo usan. Solo protege un proceso; varios procesos quedan fuera de alcance. (§6.13, §9) | Abierta |
+| N-10 | Si `guardar()` falla (por ejemplo, disco lleno), el cambio ya está hecho en memoria. | ¿Se deshace el cambio en memoria? ¿Qué responde la API? | No se deshace; la excepción se propaga y FastAPI responde 500. No es una entrada del cliente, así que no contradice la D32. Deshacerlo queda fuera de alcance. (§9, CA-57) | Abierta |
+| N-11 | D33 deja al arquitecto el punto que sustituyen los tests. | ¿Qué se sustituye para fijar el día? | La función pública `hoy() -> date` de `app/routers/contratos.py`, a la que el endpoint llama en cada petición. Sin dependencias nuevas (no se usa `freezegun`). (§6.15, §7) | Abierta |
+| N-12 | Nombre y limpieza del fichero temporal del guardado atómico. | ¿Nombre fijo o único? ¿Se borra si falla? | Nombre libre en la misma carpeta, distinto de `RUTA_DATOS`; si algo falla antes de `os.replace`, se borra y se relanza la excepción. (§6.13, CA-56, CA-57) | Abierta |
+| N-13 | Los tests de concurrencia con hilos (CA-53, CA-54) pueden pasar por casualidad aunque no haya cerrojo: no son deterministas. | ¿Basta con ellos? | Se complementan con CA-55, que comprueba de forma determinista que cada `guardar()` se ejecuta con el cerrojo adquirido. Se supone que `TestClient` admite peticiones simultáneas desde varios hilos. | Abierta |
+| N-14 | D31 cita `1e999`; un entero JSON enorme (por ejemplo, `1` seguido de 400 ceros) en `salario_anual` también desborda un `float`. | ¿Necesita un CA propio? | No: lo cubre la regla general de §6.14 (422, nunca 500); no se añade CA. | Abierta |
+
 ## 11. Trazabilidad con la rúbrica
 
 | Criterio de la rúbrica | Criterios de aceptación |
 |---|---|
-| 1. Modelo Empleado (campos `id`, `nombre`, `email`, `cargo` enum, `activo`; rechaza email inválido y cargo fuera del enum) | CA-01, CA-03 ★, CA-04, CA-05, CA-06, CA-07, CA-08, CA-09, CA-10, CA-24 |
-| 2. Modelo Contrato y relación con Empleado | CA-29 ★, CA-30, CA-31, CA-32, CA-33, CA-34, CA-35, CA-36, CA-37, CA-38, CA-39, CA-40 |
-| 3. Endpoints CRUD de empleados (POST 201, GET lista, GET id con 404, PUT, DELETE) | CA-01 ★, CA-02, CA-11, CA-12, CA-13 ★, CA-14, CA-15, CA-16, CA-17, CA-18, CA-19, CA-20, CA-21, CA-22, CA-23, CA-24, CA-25, CA-26, CA-27, CA-28 |
-| 4. Endpoints de contratos (`POST` y `GET` con `vencidos=true`, contra un empleado real) | CA-29 ★, CA-36, CA-37, CA-40, CA-41, CA-42, CA-43, CA-44, CA-45, CA-46 |
+| 1. Modelo Empleado (campos `id`, `nombre`, `email`, `cargo` enum, `activo`; rechaza email inválido y cargo fuera del enum) | CA-01, CA-03 ★, CA-04, CA-05, CA-06, CA-07, CA-08, CA-09, CA-10, CA-24, CA-59 |
+| 2. Modelo Contrato y relación con Empleado | CA-29 ★, CA-30, CA-31, CA-32, CA-33, CA-34, CA-35, CA-36, CA-37, CA-38, CA-39, CA-40, CA-58, CA-59 |
+| 3. Endpoints CRUD de empleados (POST 201, GET lista, GET id con 404, PUT, DELETE) | CA-01 ★, CA-02, CA-11, CA-12, CA-13 ★, CA-14, CA-15, CA-16, CA-17, CA-18, CA-19, CA-20, CA-21, CA-22, CA-23, CA-24, CA-25, CA-26, CA-27, CA-28, CA-53 |
+| 4. Endpoints de contratos (`POST` y `GET` con `vencidos=true`, contra un empleado real) | CA-29 ★, CA-36, CA-37, CA-40, CA-41, CA-42, CA-43, CA-44, CA-45, CA-46, CA-54, CA-61, CA-62 |
 | 5. Pruebas con pytest (alta correcta, validación rechazada, listado con filtros, registro de contrato) | **CA-01** (alta correcta), **CA-03** (validación rechazada), **CA-13** (listado con filtros), **CA-29** (registro de contrato) |
-| Requisito del enunciado sin criterio propio: persistencia en `empleados.json` | CA-47, CA-48, CA-49, CA-50, CA-51, CA-52 |
+| Requisito del enunciado sin criterio propio: persistencia en `empleados.json` (con D30 y D31) | CA-47, CA-48, CA-49, CA-50, CA-51, CA-52, CA-53, CA-54, CA-55, CA-56, CA-57, CA-60 |
 
 ★ = una de las 4 pruebas obligatorias del criterio 5.
