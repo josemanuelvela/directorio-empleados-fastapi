@@ -236,6 +236,7 @@ actuó como profesor: revisó el zip y el repositorio público y emitió hallazg
 | `salario_anual` infinito aceptado | D31 |
 | Error 500 al enviar `NaN` | D32 |
 | La frontera «termina hoy» del filtro `vencidos` no tiene test | D33 |
+| Verificación final: con 32 hilos en Windows, `os.replace` fallaba a veces con `PermissionError` (3 de 3.600 POST con 500) | D34 |
 | El prompt del desarrollador pedía `guardar()` tras el `yield`; los informes del QA no se conservaban; el paso 0 de este fichero citaba un commit inexistente | Arnés |
 
 **Hallazgos que no se corrigen y por qué:**
