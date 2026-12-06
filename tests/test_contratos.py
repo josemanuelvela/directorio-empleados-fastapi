@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -9,9 +10,12 @@ from fastapi.testclient import TestClient
 
 from app.routers import contratos as rutas_contratos
 from tests.test_empleados import (
+    SUSTITUTO,
     comprobar_422_estandar,
+    comprobar_error_de_campo,
     crear_contrato,
     crear_empleado,
+    enviar_bytes,
     enviar_texto,
     leer_fichero_valido,
 )
@@ -363,3 +367,68 @@ def test_frontera_vencido_dos_dias_despues(
     preparar_frontera(client)
     assert ids_contratos(client, vencidos="true") == [1, 2, 3]
     assert ids_contratos(client, vencidos="false") == [4]
+
+
+# ---------- Ronda 4: sustitutos Unicode sueltos en la entrada (D35) ----------
+
+CONTRATO_CON_TIPO = (
+    rb'{"fecha_inicio": "2024-01-01", "fecha_fin": "2024-12-31", '
+    rb'"salario_anual": 30000.0, "tipo": "%s"}'
+)
+CONTRATO_CON_FECHA = (
+    rb'{"fecha_inicio": "%s", "fecha_fin": "2024-12-31", '
+    rb'"salario_anual": 30000.0, "tipo": "temporal"}'
+)
+
+
+def test_alta_contrato_con_tipo_sustituto_suelto(
+    client_sin_excepciones: TestClient, ruta_datos: Path
+) -> None:
+    # CA-72
+    crear_empleado(client_sin_excepciones)
+    antes = ruta_datos.read_bytes()
+    cuerpo = CONTRATO_CON_TIPO % SUSTITUTO.encode("ascii")
+    respuesta = enviar_bytes(
+        client_sin_excepciones, "POST", "/empleados/1/contratos", cuerpo
+    )
+    comprobar_error_de_campo(respuesta, "tipo", SUSTITUTO)
+    contratos = client_sin_excepciones.get("/empleados/1/contratos")
+    assert contratos.status_code == 200
+    assert contratos.json() == []
+    assert ruta_datos.read_bytes() == antes
+
+
+def test_alta_contrato_con_fecha_sustituto_suelto(
+    client_sin_excepciones: TestClient, ruta_datos: Path
+) -> None:
+    # CA-73 (fecha)
+    crear_empleado(client_sin_excepciones)
+    antes = ruta_datos.read_bytes()
+    cuerpo = CONTRATO_CON_FECHA % SUSTITUTO.encode("ascii")
+    respuesta = enviar_bytes(
+        client_sin_excepciones, "POST", "/empleados/1/contratos", cuerpo
+    )
+    comprobar_error_de_campo(respuesta, "fecha_inicio", SUSTITUTO)
+    contratos = client_sin_excepciones.get("/empleados/1/contratos")
+    assert contratos.status_code == 200
+    assert contratos.json() == []
+    assert ruta_datos.read_bytes() == antes
+    listado = client_sin_excepciones.get("/empleados")
+    assert [e["id"] for e in listado.json()] == [1]
+
+
+def test_alta_con_clave_sustituto_suelto_en_el_input(
+    client_sin_excepciones: TestClient, ruta_datos: Path
+) -> None:
+    # CA-73 (claves)
+    crear_empleado(client_sin_excepciones)
+    antes = ruta_datos.read_bytes()
+    cuerpo = rb'{"\ud800": "x", "nombre": "Ana"}'
+    respuesta = enviar_bytes(client_sin_excepciones, "POST", "/empleados", cuerpo)
+    errores = comprobar_422_estandar(respuesta)
+    inputs = [e["input"] for e in errores if e["loc"] == ["body", "email"]]
+    assert inputs == [{SUSTITUTO: "x", "nombre": "Ana"}]
+    assert list(inputs[0])[0] == SUSTITUTO
+    assert ruta_datos.read_bytes() == antes
+    listado = client_sin_excepciones.get("/empleados")
+    assert [e["id"] for e in listado.json()] == [1]

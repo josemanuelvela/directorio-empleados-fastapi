@@ -451,10 +451,24 @@ def enviar_texto(client: TestClient, metodo: str, url: str, texto: str) -> Any:
     return client.request(metodo, url, content=texto, headers=CABECERA_JSON)
 
 
+def comprobar_cadenas_utf8(valor: Any) -> None:
+    """Recorre valores y claves y comprueba que toda cadena se codifica en UTF-8."""
+    if isinstance(valor, str):
+        valor.encode("utf-8")
+    elif isinstance(valor, dict):
+        for clave, contenido in valor.items():
+            comprobar_cadenas_utf8(clave)
+            comprobar_cadenas_utf8(contenido)
+    elif isinstance(valor, list):
+        for elemento in valor:
+            comprobar_cadenas_utf8(elemento)
+
+
 def comprobar_422_estandar(respuesta: Any) -> list[dict[str, Any]]:
     """Comprueba 422, JSON estándar y errores con type, loc, msg e input."""
     assert respuesta.status_code == 422
     cuerpo = json_estandar(respuesta)
+    comprobar_cadenas_utf8(cuerpo)
     errores = cuerpo["detail"]
     assert isinstance(errores, list)
     assert errores
@@ -758,14 +772,6 @@ def test_otro_oserror_no_se_reintenta(
 # ---------- Ronda 4: sustitutos Unicode sueltos en la entrada (D35) ----------
 
 SUSTITUTO = r"\ud800"
-CONTRATO_CON_TIPO = (
-    rb'{"fecha_inicio": "2024-01-01", "fecha_fin": "2024-12-31", '
-    rb'"salario_anual": 30000.0, "tipo": "%s"}'
-)
-CONTRATO_CON_FECHA = (
-    rb'{"fecha_inicio": "%s", "fecha_fin": "2024-12-31", '
-    rb'"salario_anual": 30000.0, "tipo": "temporal"}'
-)
 
 
 def enviar_bytes(client: TestClient, metodo: str, url: str, cuerpo: bytes) -> Any:
@@ -814,8 +820,8 @@ def test_alta_nombre_con_sustituto_suelto(
 def test_alta_nombre_con_par_de_sustitutos_valido(
     client_sin_excepciones: TestClient,
 ) -> None:
-    # CA-68 (control: un par válido no es un sustituto suelto)
-    cuerpo = empleado_bytes(r"Ana 😀", "ana@empresa.com", "analista")
+    # CA-68 (control: el par válido escapado en JSON no es un sustituto suelto)
+    cuerpo = empleado_bytes(r"Ana \ud83d\ude00", "ana@empresa.com", "analista")
     respuesta = enviar_bytes(client_sin_excepciones, "POST", "/empleados", cuerpo)
     assert respuesta.status_code == 201
     assert respuesta.json()["nombre"] == "Ana \U0001f600"
@@ -863,56 +869,3 @@ def test_put_con_sustituto_suelto(
     assert detalle.status_code == 200
     assert detalle.json() == original
     assert ruta_datos.read_bytes() == antes
-
-
-def test_alta_contrato_con_tipo_sustituto_suelto(
-    client_sin_excepciones: TestClient, ruta_datos: Path
-) -> None:
-    # CA-72
-    crear_empleado(client_sin_excepciones)
-    antes = ruta_datos.read_bytes()
-    cuerpo = CONTRATO_CON_TIPO % SUSTITUTO.encode("ascii")
-    respuesta = enviar_bytes(
-        client_sin_excepciones, "POST", "/empleados/1/contratos", cuerpo
-    )
-    comprobar_error_de_campo(respuesta, "tipo", SUSTITUTO)
-    contratos = client_sin_excepciones.get("/empleados/1/contratos")
-    assert contratos.status_code == 200
-    assert contratos.json() == []
-    assert ruta_datos.read_bytes() == antes
-
-
-def test_alta_contrato_con_fecha_sustituto_suelto(
-    client_sin_excepciones: TestClient, ruta_datos: Path
-) -> None:
-    # CA-73 (fecha)
-    crear_empleado(client_sin_excepciones)
-    antes = ruta_datos.read_bytes()
-    cuerpo = CONTRATO_CON_FECHA % SUSTITUTO.encode("ascii")
-    respuesta = enviar_bytes(
-        client_sin_excepciones, "POST", "/empleados/1/contratos", cuerpo
-    )
-    comprobar_error_de_campo(respuesta, "fecha_inicio", SUSTITUTO)
-    contratos = client_sin_excepciones.get("/empleados/1/contratos")
-    assert contratos.status_code == 200
-    assert contratos.json() == []
-    assert ruta_datos.read_bytes() == antes
-    listado = client_sin_excepciones.get("/empleados")
-    assert [e["id"] for e in listado.json()] == [1]
-
-
-def test_alta_con_clave_sustituto_suelto_en_el_input(
-    client_sin_excepciones: TestClient, ruta_datos: Path
-) -> None:
-    # CA-73 (claves)
-    crear_empleado(client_sin_excepciones)
-    antes = ruta_datos.read_bytes()
-    cuerpo = rb'{"\ud800": "x", "nombre": "Ana"}'
-    respuesta = enviar_bytes(client_sin_excepciones, "POST", "/empleados", cuerpo)
-    errores = comprobar_422_estandar(respuesta)
-    inputs = [e["input"] for e in errores if e["loc"] == ["body", "email"]]
-    assert inputs == [{SUSTITUTO: "x", "nombre": "Ana"}]
-    assert list(inputs[0])[0] == SUSTITUTO
-    assert ruta_datos.read_bytes() == antes
-    listado = client_sin_excepciones.get("/empleados")
-    assert [e["id"] for e in listado.json()] == [1]
